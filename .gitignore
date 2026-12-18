@@ -1,0 +1,5 @@
+/target/
+/.idea/
+*.actual.png
+*.diff.png
+*.expected.png
