@@ -14,7 +14,7 @@ The interface follows the system language and supports English, French and Dutch
 
 ```sh
 cargo build --locked --release -p cosmic-markdown-reader
-sh markdown-reader/install-local.sh
+sh cosmic-markdown-reader/install-local.sh
 ```
 
 The installer places the binary in `$XDG_BIN_HOME` or `~/.local/bin`, and the

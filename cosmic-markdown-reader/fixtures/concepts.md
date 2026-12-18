@@ -44,7 +44,7 @@ fn main() { println!("hello"); }
 
 <p>Some <strong>embedded HTML</strong>.</p>
 
-![Local illustration](../../epub-reader/resources/io.github.read_flow.CosmicEpubReader.svg)
+![Local illustration](../resources/io.github.read_flow.CosmicMarkdownReader.svg)
 
 ![Remote illustration](https://www.rust-lang.org/static/images/rust-logo-blk.svg)
 

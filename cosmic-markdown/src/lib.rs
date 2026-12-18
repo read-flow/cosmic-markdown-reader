@@ -412,7 +412,7 @@ mod tests {
 
     #[test]
     fn concepts_fixture_renders_its_plantuml_block() {
-        let source = include_str!("../../markdown-reader/fixtures/concepts.md");
+        let source = include_str!("../../cosmic-markdown-reader/fixtures/concepts.md");
         let blocks = super::parse(source, &mut |_| None).unwrap();
         assert!(blocks.iter().any(|block| matches!(
             block,

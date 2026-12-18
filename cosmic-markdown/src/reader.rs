@@ -566,7 +566,7 @@ mod tests {
         let source = "Before ![check](inline-image.svg) after **bold** and [a link](https://example.com).\n\n[![linked](inline-image.svg)](https://example.com) follows its link.";
         let blocks = crate::parse(source, &mut |_| {
             Some((
-                include_bytes!("../../markdown-reader/fixtures/inline-image.svg").to_vec(),
+                include_bytes!("../../cosmic-markdown-reader/fixtures/inline-image.svg").to_vec(),
                 "image/svg+xml".into(),
             ))
         })
@@ -585,7 +585,8 @@ mod tests {
         let blocks = crate::parse(source, &mut |path| {
             (path == "ok.svg").then(|| {
                 (
-                    include_bytes!("../../markdown-reader/fixtures/inline-image.svg").to_vec(),
+                    include_bytes!("../../cosmic-markdown-reader/fixtures/inline-image.svg")
+                        .to_vec(),
                     "image/svg+xml".into(),
                 )
             })
@@ -603,7 +604,7 @@ mod tests {
     #[tokio::test]
     async fn markdown_layout_goldens() {
         cosmic_golden::init();
-        let source = include_str!("../../markdown-reader/fixtures/concepts.md");
+        let source = include_str!("../../cosmic-markdown-reader/fixtures/concepts.md");
         let blocks = crate::parse(source, &mut |_| None).unwrap();
         let mut reader = Reader::new(blocks);
         cosmic_golden::assert_snapshot!("markdown_scroll", reader.view(), 900, 700);
