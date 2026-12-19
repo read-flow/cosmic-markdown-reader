@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license = "MIT"
+description = "Read Markdown documents, with Mermaid and PlantUML diagrams"
 repository = "https://github.com/read-flow/cosmic-markdown-reader"
 
 [dependencies]
@@ -28,3 +29,11 @@ url.workspace = true
 cosmic-golden.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["macros", "rt"] }
+
+[package.metadata.deb]
+maintainer = "Peterpaul Klein Haneveld <pp.kleinhaneveld@gmail.com>"
+assets = [
+    { source = "target/release/cosmic-markdown-reader", dest = "/usr/bin/cosmic-markdown-reader", mode = "755" },
+    { source = "resources/io.github.read_flow.CosmicMarkdownReader.desktop", dest = "/usr/share/applications/", mode = "644" },
+    { source = "resources/io.github.read_flow.CosmicMarkdownReader.svg", dest = "/usr/share/icons/hicolor/scalable/apps/", mode = "644" },
+]
