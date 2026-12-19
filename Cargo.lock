@@ -1035,7 +1035,7 @@ dependencies = [
 
 [[package]]
 name = "cosmic-markdown"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "cosmic-golden",
  "cosmic-reader-layout",
@@ -1049,7 +1049,7 @@ dependencies = [
 
 [[package]]
 name = "cosmic-markdown-reader"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "cosmic-golden",
  "cosmic-markdown",
