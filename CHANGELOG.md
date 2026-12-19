@@ -5,11 +5,9 @@ All notable changes to this repository are documented here. Format follows
 
 ## [Unreleased]
 
-### Added
-
 ### Changed
 
-### Fixed
+- Pin the reader kit to `v0.1.3`. Take `cosmic-text` 0.19.0 from crates.io instead of the pop-os git tag. The source is identical.
 
 ## [0.1.1] - 2026-12-19
 
