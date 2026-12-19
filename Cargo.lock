@@ -1035,7 +1035,7 @@ dependencies = [
 
 [[package]]
 name = "cosmic-markdown"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "cosmic-golden",
  "cosmic-reader-layout",
@@ -1049,7 +1049,7 @@ dependencies = [
 
 [[package]]
 name = "cosmic-markdown-reader"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "cosmic-golden",
  "cosmic-markdown",
@@ -1087,8 +1087,8 @@ dependencies = [
 
 [[package]]
 name = "cosmic-reader-layout"
-version = "0.1.0"
-source = "git+https://github.com/read-flow/cosmic-reader-kit?tag=v0.1.0#fe12203ecbf66f5445faf086c620556e61ccfb2d"
+version = "0.1.1"
+source = "git+https://github.com/read-flow/cosmic-reader-kit?tag=v0.1.1#1e4ec47ad1ce961b69835ae9414ecda1568a79a9"
 dependencies = [
  "base64 0.23.1",
  "cosmic-text",
@@ -1103,8 +1103,8 @@ dependencies = [
 
 [[package]]
 name = "cosmic-reader-widgets"
-version = "0.1.0"
-source = "git+https://github.com/read-flow/cosmic-reader-kit?tag=v0.1.0#fe12203ecbf66f5445faf086c620556e61ccfb2d"
+version = "0.1.1"
+source = "git+https://github.com/read-flow/cosmic-reader-kit?tag=v0.1.1#1e4ec47ad1ce961b69835ae9414ecda1568a79a9"
 dependencies = [
  "libcosmic",
 ]
@@ -4215,7 +4215,7 @@ checksum = "b4596b6d070b27117e987119b4dac604f3c58cfb0b191112e24771b2faeac1a6"
 [[package]]
 name = "plantuml-rs"
 version = "0.1.0"
-source = "git+https://github.com/peterpaul/plantuml-rs?rev=6d90767be9fc61dadd41b16c0a11b3d0fa5b4ab5#6d90767be9fc61dadd41b16c0a11b3d0fa5b4ab5"
+source = "git+https://github.com/peterpaul/plantuml-rs?rev=2532c178c84c40da534ad02797ccfc1eea7789c4#2532c178c84c40da534ad02797ccfc1eea7789c4"
 dependencies = [
  "ttf-parser",
 ]
