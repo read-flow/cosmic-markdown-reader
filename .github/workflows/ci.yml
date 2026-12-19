@@ -1,0 +1,61 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  fmt:
+    name: rustfmt
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install nightly rustfmt
+        run: rustup toolchain install nightly --component rustfmt
+      - name: Check formatting
+        run: cargo +nightly fmt --all --check
+
+  rust:
+    name: clippy & tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install latest stable Rust
+        run: rustup update stable --no-self-update
+      - name: Install clippy
+        run: rustup component add clippy
+      - name: Install libcosmic system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwayland-dev libxkbcommon-dev libudev-dev libinput-dev \
+            libgbm-dev libegl1-mesa-dev libfontconfig1-dev pkg-config
+      - uses: taiki-e/install-action@nextest
+      - uses: Swatinem/rust-cache@v2
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --locked
+      - name: Tests
+        run: cargo nextest run --workspace --locked --no-fail-fast
+      - name: Collect golden test failures
+        if: failure()
+        run: |
+          find . -path ./target -prune -o -name '*.actual.png' -print | while read -r f; do
+            echo "::warning file=${f#./}::golden test failure"
+            base="${f%.actual.png}"
+            [ -f "$base.png" ] && cp "$base.png" "$base.expected.png"
+          done
+      - name: Upload golden test failures
+        if: failure()
+        uses: actions/upload-artifact@v6
+        with:
+          name: golden-failures
+          path: |
+            **/snapshots/**/*.actual.png
+            **/snapshots/**/*.diff.png
+            **/snapshots/**/*.expected.png
+          if-no-files-found: ignore
+          retention-days: 14

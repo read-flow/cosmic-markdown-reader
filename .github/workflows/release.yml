@@ -1,0 +1,123 @@
+# Release workflow: builds the app for Linux and opens a draft GitHub Release.
+#
+# Triggered by pushing a tag like `v0.1.2`. Also runs by hand
+# (workflow_dispatch) to test the build; a manual run builds the packages but
+# never publishes. For x86_64 and arm64 it produces:
+#   - cosmic-markdown-reader-<version>-linux-<arch>.tar.gz
+# plus SHA256SUMS. Each tarball holds the binary, install-local.sh, the
+# desktop entry and icon, the README and the licence. Unpack it, then run
+# ./install-local.sh ./cosmic-markdown-reader to install into ~/.local.
+#
+# Not produced yet: .deb packages, a macOS bundle, a Flatpak.
+
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+  APP: cosmic-markdown-reader
+
+jobs:
+  version:
+    name: Resolve version
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.resolve.outputs.version }}
+    steps:
+      - uses: actions/checkout@v5
+      - id: resolve
+        name: Read the version and check the tag matches it
+        run: |
+          crate_version=$(grep -m1 '^version = ' Cargo.toml | cut -d'"' -f2)
+          if [ "$GITHUB_REF_TYPE" = "tag" ] && [ "${GITHUB_REF_NAME#v}" != "$crate_version" ]; then
+            echo "Tag $GITHUB_REF_NAME does not match Cargo.toml version $crate_version" >&2
+            exit 1
+          fi
+          echo "version=$crate_version" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: Build Linux ${{ matrix.arch }}
+    needs: version
+    strategy:
+      matrix:
+        include:
+          - arch: x86_64
+            runs-on: ubuntu-24.04
+          - arch: arm64
+            runs-on: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runs-on }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install latest stable Rust
+        run: rustup update stable --no-self-update
+      - name: Install libcosmic system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwayland-dev libxkbcommon-dev libudev-dev libinput-dev \
+            libgbm-dev libegl1-mesa-dev libfontconfig1-dev pkg-config
+      - uses: Swatinem/rust-cache@v2
+      - name: Build the release binary
+        run: cargo build --release --locked -p "$APP"
+      - name: Assemble the tarball
+        run: |
+          pkg="$APP-${{ needs.version.outputs.version }}-linux-${{ matrix.arch }}"
+          mkdir -p "dist/$pkg/resources"
+          cp "target/release/$APP" "dist/$pkg/"
+          cp "$APP/install-local.sh" "dist/$pkg/"
+          cp "$APP/resources/"* "dist/$pkg/resources/"
+          cp "$APP/README.md" LICENSE-MIT "dist/$pkg/"
+          tar -czf "$pkg.tar.gz" -C dist "$pkg"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: linux-${{ matrix.arch }}
+          path: ${{ env.APP }}-*.tar.gz
+
+  publish:
+    name: Publish draft release
+    needs: [version, build]
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v7
+        with:
+          path: artifacts
+          merge-multiple: true
+      - name: Collect tarballs and checksums
+        run: |
+          mkdir -p out
+          cp artifacts/*.tar.gz out/
+          cd out
+          sha256sum *.tar.gz > SHA256SUMS
+          cat SHA256SUMS
+      - name: Extract the release notes from CHANGELOG.md
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          awk -v ver="$version" '
+            $0 ~ "^## \\[" ver "\\]" { grab=1; next }
+            grab && (/^## \[/ || /^\[.*\]: / || /^<!--/) { exit }
+            grab { print }
+          ' CHANGELOG.md > notes.md
+          compare_url="$(grep -m1 "^\[$version\]: " CHANGELOG.md | sed -E 's/^\[[^]]+\]: //')"
+          if [ -n "$compare_url" ]; then
+            printf '\n**Full Changelog**: %s\n' "$compare_url" >> notes.md
+          fi
+      - name: Create the draft release
+        run: |
+          gh release create "$GITHUB_REF_NAME" \
+            --draft \
+            --title "Cosmic Markdown Reader $GITHUB_REF_NAME" \
+            --notes-file notes.md \
+            out/*
