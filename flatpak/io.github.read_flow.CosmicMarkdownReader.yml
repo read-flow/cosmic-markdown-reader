@@ -1,0 +1,55 @@
+# Flatpak manifest for the Markdown reader, built by the release workflow
+# (job build-flatpak). flatpak/cargo-sources.json is generated in CI from
+# Cargo.lock and is not committed.
+app-id: io.github.read_flow.CosmicMarkdownReader
+runtime: org.freedesktop.Platform
+runtime-version: '25.08'
+sdk: org.freedesktop.Sdk
+command: cosmic-markdown-reader
+
+finish-args:
+  # GUI: Wayland first, X11 fallback.
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --share=ipc
+  # GPU acceleration (wgpu backend).
+  - --device=dri
+  # Diagrams and remote images are fetched over HTTP(S).
+  - --share=network
+  # Opens documents the user picks; read-only.
+  - --filesystem=home:ro
+
+build-options:
+  append-path: /run/build/cosmic-markdown-reader/rust-toolchain/bin
+  env:
+    CARGO_HOME: /run/build/cosmic-markdown-reader/cargo
+
+modules:
+  - name: cosmic-markdown-reader
+    buildsystem: simple
+    build-commands:
+      # The SDK's rust-stable extension is older than this dependency tree
+      # needs (libcosmic requires Rust 1.93), so install the pinned toolchain
+      # from the archive below.
+      - ./rust-dist/install.sh --prefix="$(pwd)/rust-toolchain" --without=rust-docs
+      - cargo --offline build --release -p cosmic-markdown-reader
+      - install -Dm755 target/release/cosmic-markdown-reader /app/bin/cosmic-markdown-reader
+      - install -Dm644 cosmic-markdown-reader/resources/io.github.read_flow.CosmicMarkdownReader.desktop
+        /app/share/applications/io.github.read_flow.CosmicMarkdownReader.desktop
+      - install -Dm644 cosmic-markdown-reader/resources/io.github.read_flow.CosmicMarkdownReader.svg
+        /app/share/icons/hicolor/scalable/apps/io.github.read_flow.CosmicMarkdownReader.svg
+    sources:
+      # `..` is the repository root, because this manifest is in flatpak/.
+      - type: dir
+        path: ..
+      - cargo-sources.json
+      - type: archive
+        only-arches: [x86_64]
+        url: https://static.rust-lang.org/dist/rust-1.100.0-x86_64-unknown-linux-gnu.tar.xz
+        sha256: 98ee6bec240e1cfe944f17e7092412dc5ef6e008484bb668c6936d35a7d15acd
+        dest: rust-dist
+      - type: archive
+        only-arches: [aarch64]
+        url: https://static.rust-lang.org/dist/rust-1.100.0-aarch64-unknown-linux-gnu.tar.xz
+        sha256: a21f6a21818df07c1e2e7addb570af5444b3fa9dd61e3a207f4fb1c5a5e665c9
+        dest: rust-dist

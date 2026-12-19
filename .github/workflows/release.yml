@@ -1,14 +1,14 @@
-# Release workflow: builds the app for Linux and opens a draft GitHub Release.
+# Release workflow: builds the app and opens a draft GitHub Release.
 #
 # Triggered by pushing a tag like `v0.1.2`. Also runs by hand
-# (workflow_dispatch) to test the build; a manual run builds the packages but
-# never publishes. For x86_64 and arm64 it produces:
-#   - cosmic-markdown-reader-<version>-linux-<arch>.tar.gz
-# plus SHA256SUMS. Each tarball holds the binary, install-local.sh, the
-# desktop entry and icon, the README and the licence. Unpack it, then run
-# ./install-local.sh ./cosmic-markdown-reader to install into ~/.local.
-#
-# Not produced yet: .deb packages, a macOS bundle, a Flatpak.
+# (workflow_dispatch) to test the builds; a manual run builds every package
+# but never publishes. Packages:
+#   - cosmic-markdown-reader-<version>-linux-<arch>.tar.gz  portable, run install-local.sh
+#   - cosmic-markdown-reader_<version>-1_<arch>.deb         Debian and Ubuntu
+#   - cosmic-markdown-reader-<version>-macos-arm64.zip      .app bundle, UNSIGNED
+#   - cosmic-markdown-reader-<version>-<arch>.flatpak       x86_64 and aarch64
+# plus SHA256SUMS. The Flatpak manifest is
+# flatpak/io.github.read_flow.CosmicMarkdownReader.yml.
 
 name: Release
 
@@ -24,6 +24,8 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
   APP: cosmic-markdown-reader
+  APP_ID: io.github.read_flow.CosmicMarkdownReader
+  BUNDLE_NAME: Markdown Reader
 
 jobs:
   version:
@@ -43,7 +45,7 @@ jobs:
           fi
           echo "version=$crate_version" >> "$GITHUB_OUTPUT"
 
-  build:
+  build-linux:
     name: Build Linux ${{ matrix.arch }}
     needs: version
     strategy:
@@ -64,6 +66,9 @@ jobs:
           sudo apt-get install -y \
             libwayland-dev libxkbcommon-dev libudev-dev libinput-dev \
             libgbm-dev libegl1-mesa-dev libfontconfig1-dev pkg-config
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deb
       - uses: Swatinem/rust-cache@v2
       - name: Build the release binary
         run: cargo build --release --locked -p "$APP"
@@ -76,14 +81,134 @@ jobs:
           cp "$APP/resources/"* "dist/$pkg/resources/"
           cp "$APP/README.md" LICENSE-MIT "dist/$pkg/"
           tar -czf "$pkg.tar.gz" -C dist "$pkg"
+      - name: Build the .deb package
+        run: cargo deb -p "$APP" --no-build
       - uses: actions/upload-artifact@v6
         with:
           name: linux-${{ matrix.arch }}
-          path: ${{ env.APP }}-*.tar.gz
+          path: |
+            ${{ env.APP }}-*.tar.gz
+            target/debian/*.deb
+
+  build-macos:
+    name: Build macOS arm64
+    needs: version
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install latest stable Rust
+        run: rustup update stable --no-self-update
+      - uses: Swatinem/rust-cache@v2
+      - name: Install librsvg
+        run: brew install librsvg
+      - name: Build the release binary
+        run: cargo build --release --locked -p "$APP"
+      - name: Build the .app bundle
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          app="dist/$BUNDLE_NAME.app"
+          svg="$APP/resources/$APP_ID.svg"
+          iconset="$RUNNER_TEMP/AppIcon.iconset"
+          rm -rf dist
+          mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$app/Contents/Frameworks" "$iconset"
+
+          for size in 16 32 128 256 512; do
+              rsvg-convert -w "$size" -h "$size" "$svg" -o "$iconset/icon_${size}x${size}.png"
+              double=$((size * 2))
+              rsvg-convert -w "$double" -h "$double" "$svg" -o "$iconset/icon_${size}x${size}@2x.png"
+          done
+          iconutil -c icns "$iconset" -o "$app/Contents/Resources/AppIcon.icns"
+
+          cp "target/release/$APP" "$app/Contents/MacOS/"
+          exe="$app/Contents/MacOS/$APP"
+          # Copy non-system libraries into the bundle, so the binary does not
+          # depend on paths from the build machine.
+          for lib in $(otool -L "$exe" | tail -n +2 | awk '{print $1}' | grep -vE '^(/usr/lib/|/System/Library/)' || true); do
+              libname="$(basename "$lib")"
+              cp -L "$lib" "$app/Contents/Frameworks/$libname"
+              chmod 644 "$app/Contents/Frameworks/$libname"
+              install_name_tool -id "@executable_path/../Frameworks/$libname" "$app/Contents/Frameworks/$libname"
+              install_name_tool -change "$lib" "@executable_path/../Frameworks/$libname" "$exe"
+          done
+
+          cat > "$app/Contents/Info.plist" <<PLIST
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+              <key>CFBundleName</key>
+              <string>$BUNDLE_NAME</string>
+              <key>CFBundleDisplayName</key>
+              <string>$BUNDLE_NAME</string>
+              <key>CFBundleIdentifier</key>
+              <string>$APP_ID</string>
+              <key>CFBundleVersion</key>
+              <string>$VERSION</string>
+              <key>CFBundleShortVersionString</key>
+              <string>$VERSION</string>
+              <key>CFBundleExecutable</key>
+              <string>$APP</string>
+              <key>CFBundleIconFile</key>
+              <string>AppIcon</string>
+              <key>CFBundlePackageType</key>
+              <string>APPL</string>
+              <key>LSApplicationCategoryType</key>
+              <string>public.app-category.productivity</string>
+              <key>LSMinimumSystemVersion</key>
+              <string>11.0</string>
+              <key>NSHighResolutionCapable</key>
+              <true/>
+          </dict>
+          </plist>
+          PLIST
+
+          cd dist
+          zip -r -y "../$APP-$VERSION-macos-arm64.zip" "$BUNDLE_NAME.app"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: macos-arm64
+          path: ${{ env.APP }}-*-macos-arm64.zip
+
+  build-flatpak:
+    name: Build Flatpak ${{ matrix.arch }}
+    needs: version
+    strategy:
+      matrix:
+        include:
+          - arch: x86_64
+            runs-on: ubuntu-24.04
+          - arch: aarch64
+            runs-on: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runs-on }}
+    container:
+      # The image read-flow's release workflow uses, pinned by digest.
+      image: ghcr.io/flathub-infra/flatpak-github-actions@sha256:a49af704520abaa8bd8bed0115acc5cffffe1009e0c06a0bc57911a9fe0efac4
+      options: --privileged
+    steps:
+      - uses: actions/checkout@v5
+      - name: Generate offline cargo sources
+        run: |
+          python3 -m ensurepip --upgrade || (apt-get update && apt-get install -y python3-pip)
+          python3 -m pip install --break-system-packages aiohttp tomlkit pyyaml
+          curl -sL -o /tmp/flatpak-cargo-generator.py \
+            https://raw.githubusercontent.com/flatpak/flatpak-builder-tools/master/cargo/flatpak-cargo-generator.py
+          python3 /tmp/flatpak-cargo-generator.py Cargo.lock -o flatpak/cargo-sources.json
+      - uses: flatpak/flatpak-github-actions/flatpak-builder@v6
+        with:
+          bundle: ${{ env.APP }}-${{ needs.version.outputs.version }}-${{ matrix.arch }}.flatpak
+          manifest-path: flatpak/${{ env.APP_ID }}.yml
+          arch: ${{ matrix.arch }}
+          cache-key: flatpak-builder-${{ matrix.arch }}-${{ github.sha }}
+      - uses: actions/upload-artifact@v6
+        with:
+          name: flatpak-${{ matrix.arch }}
+          path: ${{ env.APP }}-*.flatpak
 
   publish:
     name: Publish draft release
-    needs: [version, build]
+    needs: [version, build-linux, build-macos, build-flatpak]
     if: startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
     env:
@@ -95,12 +220,13 @@ jobs:
         with:
           path: artifacts
           merge-multiple: true
-      - name: Collect tarballs and checksums
+      - name: Collect packages and checksums
         run: |
           mkdir -p out
-          cp artifacts/*.tar.gz out/
+          find artifacts -type f \( -name '*.deb' -o -name '*.tar.gz' -o -name '*.zip' -o -name '*.flatpak' \) \
+            -exec cp {} out/ \;
           cd out
-          sha256sum *.tar.gz > SHA256SUMS
+          sha256sum * > SHA256SUMS
           cat SHA256SUMS
       - name: Extract the release notes from CHANGELOG.md
         run: |
@@ -111,6 +237,10 @@ jobs:
             grab { print }
           ' CHANGELOG.md > notes.md
           compare_url="$(grep -m1 "^\[$version\]: " CHANGELOG.md | sed -E 's/^\[[^]]+\]: //')"
+          cat >> notes.md <<'NOTE'
+
+          **macOS:** the app is not code-signed. The first time, open it from the Finder context menu with Open.
+          NOTE
           if [ -n "$compare_url" ]; then
             printf '\n**Full Changelog**: %s\n' "$compare_url" >> notes.md
           fi
