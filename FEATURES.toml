@@ -26,3 +26,8 @@ surfaces = ["cosmic"]
 id = "reading.markdown_syntax_highlighting"
 description = "Highlight supported fenced code languages offline in Markdown documents"
 surfaces = ["cosmic"]
+
+[[feature]]
+id = "reading.markdown_native_grammars"
+description = "Highlight fenced code with tree-sitter grammars from user-enabled directories"
+surfaces = ["cosmic"]

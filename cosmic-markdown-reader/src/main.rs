@@ -213,6 +213,7 @@ fn parse_document_inner(
     ),
     String,
 > {
+    grammars::prepare_document(source);
     let base = url::Url::from_file_path(path.canonicalize().map_err(|e| e.to_string())?)
         .map_err(|_| "invalid document path".to_string())?;
     let client = reqwest::blocking::Client::builder()
@@ -1723,5 +1724,6 @@ mod tests {
         i18n::select_languages(&["en".parse().unwrap()]);
     }
 }
+mod grammars;
 mod i18n;
 use i18n::fl;

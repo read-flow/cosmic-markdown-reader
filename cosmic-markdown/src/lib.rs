@@ -10,6 +10,8 @@ use cosmic_reader_layout::ContentBlock;
 use diagram::DiagramPalette;
 use highlight::CodeHighlighter;
 pub use highlight::CodePalette;
+pub use highlight::is_bundled_language;
+pub use highlight::register_native_grammar;
 
 /// Theme snapshot for all rendering performed while parsing one document.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]

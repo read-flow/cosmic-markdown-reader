@@ -8,6 +8,7 @@ All notable changes to this repository are documented here. Format follows
 ### Added
 
 - Offline syntax highlighting for Rust, JavaScript, Java, Kotlin, TypeScript, Bash, Python, and Go code fences.
+- Opt-in highlighting for other fence languages with tree-sitter grammars from user-enabled directories.
 
 ## [0.1.2] - 2026-12-19
 

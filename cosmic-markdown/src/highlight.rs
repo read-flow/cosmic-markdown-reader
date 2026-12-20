@@ -1,8 +1,17 @@
+use std::collections::HashSet;
+use std::ffi::c_void;
 use std::sync::Arc;
 use std::sync::LazyLock;
+use std::sync::RwLock;
 
 use arborium::GrammarStore;
 use arborium::Highlighter;
+use arborium::advanced::CompiledGrammar;
+use arborium::advanced::GrammarConfig;
+use arborium::tree_sitter::LANGUAGE_VERSION;
+use arborium::tree_sitter::Language;
+use arborium::tree_sitter::MIN_COMPATIBLE_LANGUAGE_VERSION;
+use arborium::tree_sitter::ffi;
 use arborium_highlight::FlatToken;
 use arborium_highlight::Span;
 use arborium_highlight::spans_to_flat_tokens;
@@ -97,6 +106,64 @@ fn readable_color(background: f32, dark: Rgb, light: Rgb) -> Rgb {
 
 static GRAMMARS: LazyLock<Arc<GrammarStore>> = LazyLock::new(|| Arc::new(GrammarStore::new()));
 
+/// Store keys carry a prefix that matches no built-in alias, so custom grammars
+/// can never replace a bundled one.
+const CUSTOM_PREFIX: &str = "custom:";
+
+static CUSTOM_IDS: LazyLock<RwLock<HashSet<String>>> = LazyLock::new(Default::default);
+
+/// Whether a fence tag names one of the bundled languages or one of its aliases.
+pub fn is_bundled_language(tag: &str) -> bool {
+    bundled_language(tag).is_some()
+}
+
+/// Register a native tree-sitter grammar for fences tagged `id`.
+///
+/// Built-in names and aliases are refused. The language must match the parser
+/// ABI range and the highlight query must compile against it.
+///
+/// # Safety
+///
+/// `language` must be the `TSLanguage` pointer returned by a grammar's entry
+/// point. The library that exports that entry point must stay loaded for as long
+/// as the process can highlight with the grammar, because the compiled grammar
+/// refers to its code.
+pub unsafe fn register_native_grammar(
+    id: &str,
+    language: *const c_void,
+    highlights: &str,
+) -> Result<(), String> {
+    let id = id.to_ascii_lowercase();
+    if is_bundled_language(&id) {
+        return Err(format!("{id} is a built-in language"));
+    }
+    if language.is_null() {
+        return Err(format!("{id}: grammar entry point returned null"));
+    }
+    let mut ids = CUSTOM_IDS.write().unwrap_or_else(|e| e.into_inner());
+    if ids.contains(&id) {
+        return Err(format!("{id} is already registered"));
+    }
+    let ptr = language.cast::<ffi::TSLanguage>();
+    // SAFETY: the pointer is non-null and comes from the caller's trusted entry point.
+    let abi = unsafe { ffi::ts_language_abi_version(ptr) } as usize;
+    let supported = MIN_COMPATIBLE_LANGUAGE_VERSION..=LANGUAGE_VERSION;
+    if !supported.contains(&abi) {
+        return Err(format!("{id}: ABI {abi} outside {supported:?}"));
+    }
+    // SAFETY: the ABI was checked above and the caller keeps the library loaded.
+    let grammar = CompiledGrammar::new(GrammarConfig {
+        language: unsafe { Language::from_raw(ptr) },
+        highlights_query: highlights,
+        injections_query: "",
+        locals_query: "",
+    })
+    .map_err(|e| format!("{id}: {e}"))?;
+    GRAMMARS.insert(format!("{CUSTOM_PREFIX}{id}"), Arc::new(grammar));
+    ids.insert(id);
+    Ok(())
+}
+
 /// Reuse the parser across blocks within one document load.
 pub(crate) struct CodeHighlighter {
     engine: Highlighter,
@@ -113,14 +180,29 @@ impl CodeHighlighter {
 
     /// @feature: reading.markdown_syntax_highlighting
     pub(crate) fn highlight(&mut self, language: &str, text: &str, original: &mut Vec<TextSpan>) {
-        let Some(language) = bundled_language(language) else {
+        let Some(language) = self.grammar_key(language) else {
             return;
         };
-        if let Ok(captures) = self.engine.highlight_spans(language, text)
+        if let Ok(captures) = self.engine.highlight_spans(&language, text)
             && let Some(spans) = apply_captures(text, original, captures, self.palette)
         {
             *original = spans;
         }
+    }
+}
+
+impl CodeHighlighter {
+    /// Built-in languages resolve first; otherwise only registered custom IDs match.
+    fn grammar_key(&self, tag: &str) -> Option<String> {
+        if let Some(name) = bundled_language(tag) {
+            return Some(name.to_owned());
+        }
+        let id = tag.to_ascii_lowercase();
+        CUSTOM_IDS
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains(&id)
+            .then(|| format!("{CUSTOM_PREFIX}{id}"))
     }
 }
 
@@ -234,6 +316,7 @@ fn split_spans(
 
 #[cfg(test)]
 mod tests {
+    use cosmic_reader_layout::ContentBlock;
     use cosmic_reader_layout::content::InlineStyle;
     use cosmic_reader_layout::content::TextOrigin;
     use rstest::rstest;
@@ -321,6 +404,105 @@ mod tests {
             assert_eq!(span.link, original[0].link);
             assert_eq!(span.font_size_em, original[0].font_size_em);
         }
+    }
+
+    fn rust_entry() -> *const c_void {
+        // SAFETY: the Arborium Rust entry point returns a static grammar.
+        unsafe { (arborium::lang_rust::language().into_raw())() }.cast()
+    }
+
+    fn custom_fence_tokens(tag: &str, code: &str) -> Vec<(String, Option<[u8; 3]>)> {
+        let source = format!("```{tag}\n{code}\n```");
+        let blocks = crate::parse(&source, &mut |_| None).unwrap();
+        let ContentBlock::Preformatted { spans, .. } = &blocks[0] else {
+            panic!("{blocks:?}");
+        };
+        spans
+            .iter()
+            .map(|span| (span.text.clone(), span.color))
+            .collect()
+    }
+
+    #[test]
+    fn native_grammar_highlights_its_registered_custom_tag() {
+        // SAFETY: the pointer comes from the Arborium Rust grammar, which stays linked.
+        unsafe {
+            register_native_grammar(
+                "Custom-Rust",
+                rust_entry(),
+                arborium::lang_rust::HIGHLIGHTS_QUERY,
+            )
+        }
+        .unwrap();
+        let tokens = custom_fence_tokens("custom-rust", "fn main() {}");
+        assert!(
+            tokens
+                .iter()
+                .any(|(text, color)| text == "fn" && color.is_some()),
+            "{tokens:?}"
+        );
+    }
+
+    #[test]
+    fn unregistered_custom_tag_keeps_plain_code() {
+        let tokens = custom_fence_tokens("never-registered", "fn main() {}");
+        assert!(
+            tokens.iter().all(|(_, color)| color.is_none()),
+            "{tokens:?}"
+        );
+    }
+
+    #[rstest]
+    #[case("rust")]
+    #[case("rs")]
+    #[case("py")]
+    #[case("Golang")]
+    fn native_grammar_refuses_built_in_names_and_aliases(#[case] id: &str) {
+        assert!(is_bundled_language(id));
+        // SAFETY: the rejected registration never retains the pointer.
+        let result = unsafe {
+            register_native_grammar(id, rust_entry(), arborium::lang_rust::HIGHLIGHTS_QUERY)
+        };
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn native_grammar_refuses_null_and_bad_queries_without_registering() {
+        // SAFETY: a null pointer is rejected before any dereference.
+        let null = unsafe { register_native_grammar("null-grammar", std::ptr::null(), "") };
+        assert!(null.unwrap_err().contains("null"));
+        // SAFETY: the pointer comes from the Arborium Rust grammar, which stays linked.
+        let bad = unsafe {
+            register_native_grammar("bad-query", rust_entry(), "(invented_node) @keyword")
+        };
+        assert!(bad.is_err());
+        assert!(
+            custom_fence_tokens("bad-query", "fn main() {}")
+                .iter()
+                .all(|(_, color)| color.is_none())
+        );
+    }
+
+    #[test]
+    fn native_grammar_rejects_duplicate_registration() {
+        // SAFETY: the pointer comes from the Arborium Rust grammar, which stays linked.
+        let first = unsafe {
+            register_native_grammar(
+                "duplicate-rust",
+                rust_entry(),
+                arborium::lang_rust::HIGHLIGHTS_QUERY,
+            )
+        };
+        assert!(first.is_ok());
+        // SAFETY: as above.
+        let second = unsafe {
+            register_native_grammar(
+                "DUPLICATE-rust",
+                rust_entry(),
+                arborium::lang_rust::HIGHLIGHTS_QUERY,
+            )
+        };
+        assert!(second.unwrap_err().contains("already registered"));
     }
 
     #[test]
