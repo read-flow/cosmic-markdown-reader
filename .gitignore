@@ -3,3 +3,4 @@
 *.actual.png
 *.diff.png
 *.expected.png
+/docs/superpowers/
