@@ -339,7 +339,7 @@ impl App {
     /// @feature: reading.landing_page
     fn landing_page(&self) -> Element<'_, Message> {
         let mut content = widget::Column::new()
-            .spacing(32)
+            .spacing(24)
             .width(Length::Fill)
             .align_x(Horizontal::Center)
             .push(
@@ -373,20 +373,17 @@ impl App {
         let mut start = widget::Column::new()
             .spacing(12)
             .width(Length::Fill)
-            .push(widget::text::title4(fl!("landing-start-title")))
+            .push(widget::text::heading(fl!("landing-start-title")))
             .push(landing_card(
                 widget::Column::new()
                     .spacing(8)
                     .push(widget::text::heading(fl!("landing-open-title")))
                     .push(widget::text::body(fl!("landing-open-body")))
-                    .push(widget::text::monotext("cosmic-markdown-reader notes.md")),
+                    .push(widget::text::monotext("cosmic-markdown-reader FILE.md")),
             ));
         let features = [
-            (fl!("landing-navigate-title"), fl!("landing-navigate-body")),
-            (fl!("landing-view-title"), fl!("landing-view-body")),
-            (fl!("landing-blocks-title"), fl!("landing-blocks-body")),
-            (fl!("landing-media-title"), fl!("landing-media-body")),
-            (fl!("landing-format-title"), fl!("landing-format-body")),
+            (fl!("landing-read-title"), fl!("landing-read-body")),
+            (fl!("landing-content-title"), fl!("landing-content-body")),
         ];
         for (title, body) in features {
             start = start.push(landing_card(landing_item(title, body)));
