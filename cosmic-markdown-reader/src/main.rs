@@ -19,6 +19,7 @@ use cosmic::iced::ContentFit;
 use cosmic::iced::Event;
 use cosmic::iced::Length;
 use cosmic::iced::Subscription;
+use cosmic::iced::alignment::Horizontal;
 use cosmic::iced::event;
 use cosmic::iced::keyboard::Event as KeyEvent;
 use cosmic::iced::keyboard::Key;
@@ -308,7 +309,102 @@ fn load_initial(
     Ok((blocks, has_remote, source, migration))
 }
 
+/// Whether a command-line path names a Markdown file by its extension.
+fn is_markdown_path(path: &Path) -> bool {
+    path.extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| {
+            matches!(extension.to_ascii_lowercase().as_str(), "md" | "markdown")
+        })
+}
+
+fn landing_item<'a>(title: String, body: String) -> Element<'a, Message> {
+    widget::Column::new()
+        .spacing(4)
+        .push(widget::text::heading(title))
+        .push(widget::text::body(body))
+        .into()
+}
+
+fn landing_card<'a>(content: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
+    widget::container(content)
+        .padding(16)
+        .width(Length::Fill)
+        .class(cosmic::theme::Container::Card)
+        .into()
+}
+
 impl App {
+    /// Welcome page for when no document is open: what the app does and how to start.
+    /// @feature: reading.landing_page
+    fn landing_page(&self) -> Element<'_, Message> {
+        let mut content = widget::Column::new()
+            .spacing(32)
+            .width(Length::Fill)
+            .align_x(Horizontal::Center)
+            .push(
+                widget::Column::new()
+                    .spacing(8)
+                    .align_x(Horizontal::Center)
+                    .push(
+                        widget::icon::icon(widget::icon::from_svg_bytes(include_bytes!(
+                            "../resources/io.github.read_flow.CosmicMarkdownReader.svg"
+                        )))
+                        .size(96),
+                    )
+                    .push(widget::text::title1(fl!("app-title")))
+                    .push(widget::text::body(fl!("landing-tagline")).align_x(Horizontal::Center)),
+            );
+        if let Some(error) = &self.error {
+            content = content.push(landing_card(
+                widget::Column::new()
+                    .spacing(4)
+                    .push(widget::text::heading(fl!("landing-open-error")))
+                    .push(widget::text::body(error.clone())),
+            ));
+        }
+        content = content.push(
+            widget::Column::new()
+                .spacing(8)
+                .align_x(Horizontal::Center)
+                .push(widget::button::suggested(fl!("open-markdown")).on_press(Message::Open))
+                .push(widget::text::caption(fl!("landing-shortcut"))),
+        );
+        let mut start = widget::Column::new()
+            .spacing(12)
+            .width(Length::Fill)
+            .push(widget::text::title4(fl!("landing-start-title")))
+            .push(landing_card(
+                widget::Column::new()
+                    .spacing(8)
+                    .push(widget::text::heading(fl!("landing-open-title")))
+                    .push(widget::text::body(fl!("landing-open-body")))
+                    .push(widget::text::monotext("cosmic-markdown-reader notes.md")),
+            ));
+        let features = [
+            (fl!("landing-navigate-title"), fl!("landing-navigate-body")),
+            (fl!("landing-view-title"), fl!("landing-view-body")),
+            (fl!("landing-blocks-title"), fl!("landing-blocks-body")),
+            (fl!("landing-media-title"), fl!("landing-media-body")),
+            (fl!("landing-format-title"), fl!("landing-format-body")),
+        ];
+        for (title, body) in features {
+            start = start.push(landing_card(landing_item(title, body)));
+        }
+        content = content.push(start);
+        widget::scrollable(
+            widget::container(
+                widget::container(content)
+                    .padding(32)
+                    .width(Length::Fill)
+                    .max_width(640),
+            )
+            .width(Length::Fill)
+            .center_x(Length::Fill),
+        )
+        .height(Length::Fill)
+        .into()
+    }
     fn view_settings(&self) -> Element<'_, Message> {
         let Some(reader) = self.reader.as_ref() else {
             return widget::Space::new().into();
@@ -522,7 +618,17 @@ impl Application for App {
                 .links([(fl!("repository"), env!("CARGO_PKG_REPOSITORY"))])
                 .license(env!("CARGO_PKG_LICENSE")),
         };
-        let task = path.map_or_else(Task::none, |path| app.open(path, None));
+        let task = match path {
+            Some(path) if is_markdown_path(&path) => app.open(path, None),
+            Some(path) => {
+                app.error = Some(fl!(
+                    "landing-not-markdown",
+                    name = path.display().to_string()
+                ));
+                Task::none()
+            }
+            None => Task::none(),
+        };
         (app, task)
     }
     fn header_start(&self) -> Vec<Element<'_, Message>> {
@@ -674,6 +780,9 @@ impl Application for App {
                 .push(image)
                 .into();
         }
+        if self.reader.is_none() {
+            return self.landing_page();
+        }
         let mut col = widget::Column::new()
             .width(Length::Fill)
             .height(Length::Fill);
@@ -691,11 +800,10 @@ impl Application for App {
         }
         if let Some(reader) = &self.reader {
             col = col.push(reader.view().map(Message::Reader));
-        } else {
-            col = col.push(widget::button::suggested(fl!("open-markdown")).on_press(Message::Open));
         }
         col.into()
     }
+
     fn update(&mut self, message: Message) -> Task<Action<Message>> {
         match message {
             Message::Open => {
@@ -1423,6 +1531,54 @@ mod tests {
         let right = width as usize - 1 - *columns.iter().max().expect("rendered text");
         assert!(
             left.abs_diff(right) < 120,
+            "left margin {left}px and right margin {right}px differ"
+        );
+    }
+
+    #[test]
+    fn command_line_paths_must_be_markdown_files() {
+        assert!(is_markdown_path(Path::new("notes.md")));
+        assert!(is_markdown_path(Path::new("/docs/Guide.MARKDOWN")));
+        assert!(!is_markdown_path(Path::new("notes.txt")));
+        assert!(!is_markdown_path(Path::new("README")));
+    }
+
+    #[test]
+    fn non_markdown_command_line_path_shows_the_landing_page_with_a_reason() {
+        let (app, _) = App::init(Core::default(), Some(PathBuf::from("photo.png")));
+        assert!(app.reader.is_none());
+        assert!(
+            app.error
+                .as_deref()
+                .is_some_and(|error| error.contains("photo.png"))
+        );
+    }
+
+    #[test]
+    fn landing_page_is_centered_and_shows_open_errors() {
+        let mut themed = ThemedApp::new();
+        let theme = cosmic::Theme::light();
+        themed.set_theme(theme.clone());
+        cosmic_golden::init();
+        let (mut app, _) = App::init(Core::default(), None);
+        app.error = Some("No such file or directory (os error 2)".into());
+        let mut golden = cosmic_golden::HeadlessRenderer::with_theme(theme);
+        let width = 1200;
+        // Tall enough that the page does not scroll, so no scrollbar sits at the edge.
+        let rgba = golden.render(app.view(), width, 2000);
+        let background = rgba[..3].to_vec();
+        let columns: Vec<usize> = rgba
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .enumerate()
+            .filter(|(_, pixel)| pixel[..3] != background[..])
+            .map(|(index, _)| index % width as usize)
+            .collect();
+        let left = *columns.iter().min().expect("rendered landing page");
+        let right = width as usize - 1 - *columns.iter().max().expect("rendered landing page");
+        assert!(
+            left.abs_diff(right) < 40,
             "left margin {left}px and right margin {right}px differ"
         );
     }

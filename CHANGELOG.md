@@ -10,6 +10,11 @@ All notable changes to this repository are documented here. Format follows
 - Offline syntax highlighting for Rust, JavaScript, Java, Kotlin, TypeScript, Bash, Python, and Go code fences.
 - Opt-in highlighting for other fence languages with tree-sitter grammars from user-enabled directories.
 
+### Changed
+
+- The start page explains what the reader does and how to open and navigate documents. It shows why a document could not be opened.
+- A command-line path that is not a `.md` or `.markdown` file shows the start page with a reason instead of opening.
+
 ### Fixed
 
 - Center the reading column in scrolling view on wide windows.

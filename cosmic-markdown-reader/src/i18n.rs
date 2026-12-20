@@ -34,5 +34,8 @@ macro_rules! fl {
     ($id:literal) => {
         i18n_embed_fl::fl!($crate::i18n::LOADER, $id)
     };
+    ($id:literal, $($args:tt)+) => {
+        i18n_embed_fl::fl!($crate::i18n::LOADER, $id, $($args)+)
+    };
 }
 pub(crate) use fl;
