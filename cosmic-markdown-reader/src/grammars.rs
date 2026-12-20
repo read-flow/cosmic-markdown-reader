@@ -203,7 +203,7 @@ fn add_candidate(discovery: &mut Discovery, root: &Path, candidate: Candidate) {
         ));
     } else if discovery.candidates.contains_key(&candidate.id) {
         discovery.diagnostics.push(format!(
-            "{}: duplicate grammar {}; keeping the earlier directory",
+            "{}: duplicate grammar {}; keeping the first definition in configured order",
             root.display(),
             candidate.id
         ));
