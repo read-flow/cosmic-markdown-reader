@@ -5,6 +5,8 @@ All notable changes to this repository are documented here. Format follows
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-20
+
 ### Added
 
 - Offline syntax highlighting for Rust, JavaScript, Java, Kotlin, TypeScript, Bash, Python, and Go code fences.
@@ -43,7 +45,8 @@ All notable changes to this repository are documented here. Format follows
 
 - `cosmic-markdown` and `cosmic-markdown-reader`, split out of the Read Flow repository.
 
-[Unreleased]: https://github.com/read-flow/cosmic-markdown-reader/compare/v0.1.2...HEAD
+[Unreleased]: https://github.com/read-flow/cosmic-markdown-reader/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/read-flow/cosmic-markdown-reader/releases/tag/v0.2.0
 [0.1.2]: https://github.com/read-flow/cosmic-markdown-reader/releases/tag/v0.1.2
 [0.1.1]: https://github.com/read-flow/cosmic-markdown-reader/releases/tag/v0.1.1
 [0.1.0]: https://github.com/read-flow/cosmic-markdown-reader/releases/tag/v0.1.0
