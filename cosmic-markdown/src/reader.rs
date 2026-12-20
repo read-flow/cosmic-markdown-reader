@@ -348,11 +348,19 @@ impl Reader {
                             .map(|message| ReaderMessage::Page(PageViewMessage::Block(message))),
                     );
                 }
-                widget::scrollable(widget::container(column).padding(24).max_width(800))
-                    .id(widget::Id::new("markdown-content"))
-                    .on_scroll(|viewport| ReaderMessage::Scrolled(viewport.absolute_offset().y))
-                    .height(Length::Fill)
-                    .into()
+                let readable = widget::container(column)
+                    .padding(24)
+                    .width(Length::Fill)
+                    .max_width(800);
+                widget::scrollable(
+                    widget::container(readable)
+                        .width(Length::Fill)
+                        .center_x(Length::Fill),
+                )
+                .id(widget::Id::new("markdown-content"))
+                .on_scroll(|viewport| ReaderMessage::Scrolled(viewport.absolute_offset().y))
+                .height(Length::Fill)
+                .into()
             })
             .into();
         }

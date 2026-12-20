@@ -1399,6 +1399,35 @@ mod tests {
     }
 
     #[test]
+    fn scrolling_content_is_centered_in_a_wide_window() {
+        let mut app = ThemedApp::new();
+        let theme = cosmic::Theme::light();
+        app.set_theme(theme.clone());
+        cosmic_golden::init();
+        let source = "lorem ipsum dolor sit amet ".repeat(60);
+        let blocks = cosmic_markdown::parse(&source, &mut |_| None).unwrap();
+        let reader = Reader::new(blocks);
+        let mut golden = cosmic_golden::HeadlessRenderer::with_theme(theme);
+        let width = 1200;
+        let rgba = golden.render(reader.view(), width, 500);
+        let background = rgba[..3].to_vec();
+        let columns: Vec<usize> = rgba
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .enumerate()
+            .filter(|(_, pixel)| pixel[..3] != background[..])
+            .map(|(index, _)| index % width as usize)
+            .collect();
+        let left = *columns.iter().min().expect("rendered text");
+        let right = width as usize - 1 - *columns.iter().max().expect("rendered text");
+        assert!(
+            left.abs_diff(right) < 120,
+            "left margin {left}px and right margin {right}px differ"
+        );
+    }
+
+    #[test]
     fn theme_change_reloads_highlighted_code_at_the_open_reading_position() {
         use std::future::poll_fn;
         use std::sync::Arc;
