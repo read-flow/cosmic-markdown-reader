@@ -308,6 +308,11 @@ fn open_native(candidate: &Candidate) -> Result<Library, String> {
     // SAFETY: `language` came from the entry point of `library`, which is returned
     // and retained by the loader whenever registration succeeds.
     unsafe { cosmic_markdown::register_native_grammar(&candidate.id, language, &query) }?;
+    tracing::info!(
+        grammar = %candidate.id,
+        library = %candidate.library.display(),
+        "native grammar loaded"
+    );
     Ok(library)
 }
 
