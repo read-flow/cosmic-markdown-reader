@@ -11,6 +11,17 @@ edition = "2024"
 rust-version = "1.100"
 
 [workspace.dependencies]
+arborium = { version = "2.18.2", default-features = false, features = [
+    "lang-bash",
+    "lang-go",
+    "lang-java",
+    "lang-javascript",
+    "lang-kotlin",
+    "lang-python",
+    "lang-rust",
+    "lang-typescript",
+] }
+arborium-highlight = "2.18.2"
 cosmic-golden = { git = "https://github.com/peterpaul/cosmic-golden-test.git", tag = "0.7.0" }
 cosmic-reader-layout = { git = "https://github.com/read-flow/cosmic-reader-kit", tag = "v0.1.3" }
 cosmic-reader-widgets = { git = "https://github.com/read-flow/cosmic-reader-kit", tag = "v0.1.3" }

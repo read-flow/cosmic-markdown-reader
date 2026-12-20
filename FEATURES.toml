@@ -21,3 +21,8 @@ surfaces = ["cosmic"]
 id = "reading.markdown_inline_images"
 description = "Render images inline with Markdown text"
 surfaces = ["cosmic"]
+
+[[feature]]
+id = "reading.markdown_syntax_highlighting"
+description = "Highlight supported fenced code languages offline in Markdown documents"
+surfaces = ["cosmic"]

@@ -6,6 +6,8 @@ rust-version.workspace = true
 license = "MIT"
 
 [dependencies]
+arborium.workspace = true
+arborium-highlight.workspace = true
 cosmic-reader-layout.workspace = true
 libcosmic.workspace = true
 markdown = "1.0.0"
@@ -13,6 +15,7 @@ mermaid-rs-renderer = { version = "0.3.1", default-features = false }
 plantuml-rs = { git = "https://github.com/peterpaul/plantuml-rs", rev = "2532c178c84c40da534ad02797ccfc1eea7789c4", default-features = false }
 
 [dev-dependencies]
+rstest = { version = "0.29.1", default-features = false }
 cosmic-text.workspace = true
 cosmic-golden.workspace = true
 tokio = { workspace = true, features = ["macros", "rt"] }

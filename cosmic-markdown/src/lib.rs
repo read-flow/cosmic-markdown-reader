@@ -1,12 +1,32 @@
 //! Markdown content rendered with the shared COSMIC reading widgets.
 
 pub mod diagram;
+mod highlight;
 pub mod migration;
 mod plantuml;
 pub mod reader;
 
 use cosmic_reader_layout::ContentBlock;
 use diagram::DiagramPalette;
+use highlight::CodeHighlighter;
+pub use highlight::CodePalette;
+
+/// Theme snapshot for all rendering performed while parsing one document.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct RenderOptions {
+    pub diagrams: DiagramPalette,
+    pub code: CodePalette,
+}
+
+impl RenderOptions {
+    /// Capture the current COSMIC colors for diagrams and preformatted code.
+    pub fn from_cosmic(theme: &cosmic::theme::Theme) -> Self {
+        Self {
+            diagrams: DiagramPalette::from_cosmic(theme.cosmic()),
+            code: CodePalette::from_cosmic(theme),
+        }
+    }
+}
 
 /// Parse CommonMark and GitHub-flavored Markdown into the EPUB renderer's blocks.
 /// The host resolves image paths and supplies their bytes and media type.
@@ -24,6 +44,22 @@ pub fn parse_with_palette(
     diagrams: DiagramPalette,
     resolve_image: &mut impl FnMut(&str) -> Option<(Vec<u8>, String)>,
 ) -> Result<Vec<ContentBlock>, markdown::message::Message> {
+    parse_with_options(
+        source,
+        RenderOptions {
+            diagrams,
+            ..Default::default()
+        },
+        resolve_image,
+    )
+}
+
+/// Parse Markdown and render diagrams and fenced code using one theme snapshot.
+pub fn parse_with_options(
+    source: &str,
+    rendering: RenderOptions,
+    resolve_image: &mut impl FnMut(&str) -> Option<(Vec<u8>, String)>,
+) -> Result<Vec<ContentBlock>, markdown::message::Message> {
     let mut options = markdown::Options::gfm();
     options.compile.allow_dangerous_html = true;
     let html = markdown::to_html_with_options(source, &options)?;
@@ -31,13 +67,41 @@ pub fn parse_with_palette(
         html.as_bytes(),
         resolve_image,
     );
-    Ok(render_diagrams(blocks, &diagrams))
+    Ok(render_blocks(
+        blocks,
+        &rendering.diagrams,
+        &mut CodeHighlighter::new(rendering.code),
+    ))
 }
 
 /// Parse both representations from one HTML compilation for position migration.
 pub fn parse_with_legacy(
     source: &str,
     diagrams: DiagramPalette,
+    resolve_image: &mut impl FnMut(&str) -> Option<(Vec<u8>, String)>,
+) -> Result<
+    (
+        Vec<ContentBlock>,
+        migration::ImageOrigins,
+        Vec<ContentBlock>,
+        migration::ImageOrigins,
+    ),
+    markdown::message::Message,
+> {
+    parse_with_legacy_options(
+        source,
+        RenderOptions {
+            diagrams,
+            ..Default::default()
+        },
+        resolve_image,
+    )
+}
+
+/// Parse both representations and render them using the same options.
+pub fn parse_with_legacy_options(
+    source: &str,
+    rendering: RenderOptions,
     resolve_image: &mut impl FnMut(&str) -> Option<(Vec<u8>, String)>,
 ) -> Result<
     (
@@ -67,10 +131,11 @@ pub fn parse_with_legacy(
         html.as_bytes(),
         &mut cached_resolver,
     );
+    let mut highlighter = CodeHighlighter::new(rendering.code);
     Ok((
-        render_diagrams(legacy, &diagrams),
+        render_blocks(legacy, &rendering.diagrams, &mut highlighter),
         legacy_images,
-        render_diagrams(current, &diagrams),
+        render_blocks(current, &rendering.diagrams, &mut highlighter),
         current_images,
     ))
 }
@@ -85,47 +150,62 @@ pub fn parse_legacy(
     let html = markdown::to_html_with_options(source, &options)?;
     let blocks =
         cosmic_reader_layout::content::parse_legacy_markdown_html(html.as_bytes(), resolve_image);
-    Ok(render_diagrams(blocks, &DiagramPalette::default()))
+    let rendering = RenderOptions::default();
+    Ok(render_blocks(
+        blocks,
+        &rendering.diagrams,
+        &mut CodeHighlighter::new(rendering.code),
+    ))
 }
 
-/// Replace diagram code blocks with rendered SVG. A block that fails to render
-/// stays a code block, so its source remains visible.
+/// Render supported diagrams and highlight surviving preformatted blocks.
 ///
 /// @feature: reading.markdown_mermaid
 /// @feature: reading.markdown_plantuml
-fn render_diagrams(blocks: Vec<ContentBlock>, diagrams: &DiagramPalette) -> Vec<ContentBlock> {
+fn render_blocks(
+    blocks: Vec<ContentBlock>,
+    diagrams: &DiagramPalette,
+    highlighter: &mut CodeHighlighter,
+) -> Vec<ContentBlock> {
     blocks
         .into_iter()
-        .flat_map(|block| render_diagram_block(block, diagrams))
+        .flat_map(|block| render_block(block, diagrams, highlighter))
         .collect()
 }
 
-fn render_diagram_block(block: ContentBlock, diagrams: &DiagramPalette) -> Vec<ContentBlock> {
+fn render_block(
+    mut block: ContentBlock,
+    diagrams: &DiagramPalette,
+    highlighter: &mut CodeHighlighter,
+) -> Vec<ContentBlock> {
     if let ContentBlock::Preformatted {
         text,
+        spans,
         language: Some(language),
         ..
-    } = &block
-        && let Some(rendered) = render_source(language, text, diagrams)
+    } = &mut block
     {
-        return rendered;
+        if let Some(rendered) = render_source(language, text, diagrams) {
+            return rendered;
+        }
+        highlighter.highlight(language, text, spans);
     }
     vec![match block {
         ContentBlock::BlockQuote { children } => ContentBlock::BlockQuote {
-            children: render_diagrams(children, diagrams),
+            children: render_blocks(children, diagrams, highlighter),
         },
         ContentBlock::Figure {
             blocks,
             caption,
             caption_text,
         } => ContentBlock::Figure {
-            blocks: render_diagrams(blocks, diagrams),
+            blocks: render_blocks(blocks, diagrams, highlighter),
             caption,
             caption_text,
         },
         ContentBlock::Footnote { id, blocks } => ContentBlock::Footnote {
             id,
-            blocks: render_diagrams(blocks, diagrams),
+            blocks: render_blocks(blocks, diagrams, highlighter),
         },
         other => other,
     }]
@@ -169,6 +249,128 @@ fn svg_block(alt: &str, content: String) -> ContentBlock {
 #[cfg(test)]
 mod tests {
     use cosmic_reader_layout::ContentBlock;
+    use rstest::rstest;
+
+    #[rstest]
+    #[case("rust", &["rs"], "let greeting = \"é中😀\";", "let")]
+    #[case("javascript", &["js"], "const value = 42;", "const")]
+    #[case("java", &[], "class Value {}", "class")]
+    #[case("kotlin", &["kt", "kts"], "val value = 42", "val")]
+    #[case("typescript", &["ts"], "const value: number = 42;", "const")]
+    #[case("bash", &["sh", "shell"], "if true; then echo ok; fi", "if")]
+    #[case("python", &["py"], "def value(): return 42", "def")]
+    #[case("go", &["golang"], "package main", "package")]
+    fn highlight_bundled_fence(
+        #[case] language: &str,
+        #[case] aliases: &[&str],
+        #[case] code: &str,
+        #[case] token: &str,
+    ) {
+        let canonical = colored_fence(language, code);
+        assert!(
+            canonical
+                .iter()
+                .any(|(text, color)| text == token && color.is_some()),
+            "{canonical:?}"
+        );
+        for alias in aliases.iter().copied().chain([language]) {
+            assert_eq!(colored_fence(alias, code), canonical);
+            assert_eq!(colored_fence(&alias.to_ascii_uppercase(), code), canonical);
+        }
+    }
+
+    fn colored_fence(language: &str, code: &str) -> Vec<(String, Option<[u8; 3]>)> {
+        let source = format!("```{language}\n{code}\n```");
+        let blocks = super::parse(&source, &mut |_| None).unwrap();
+        let [
+            ContentBlock::Preformatted {
+                text,
+                spans,
+                language: actual,
+                ..
+            },
+        ] = blocks.as_slice()
+        else {
+            panic!("{blocks:?}");
+        };
+        assert_eq!(
+            actual.as_deref(),
+            (!language.is_empty()).then_some(language)
+        );
+        assert_eq!(text, &format!("{code}\n"));
+        assert_eq!(
+            spans
+                .iter()
+                .map(|span| span.text.as_str())
+                .collect::<String>(),
+            *text
+        );
+        spans
+            .iter()
+            .map(|span| (span.text.clone(), span.color))
+            .collect()
+    }
+
+    #[rstest]
+    #[case("")]
+    #[case("unknown")]
+    #[case("jsx")]
+    #[case("tsx")]
+
+    fn highlight_plain_fallback(#[case] language: &str) {
+        assert!(
+            colored_fence(language, "let value = 42;")
+                .iter()
+                .all(|(_, color)| color.is_none())
+        );
+    }
+
+    #[test]
+    fn highlight_skips_inline_code() {
+        let blocks = super::parse("Use `let x = 1;`.", &mut |_| None).unwrap();
+        assert!(matches!(&blocks[0], ContentBlock::Paragraph { spans, .. }
+            if spans.iter().all(|span| span.color.is_none())));
+    }
+
+    #[rstest]
+    #[case("> ```rust\n> let value = 42;\n> ```", 0)]
+    #[case("- A fence:\n\n  ```rust\n  let value = 42;\n  ```", 1)]
+    fn highlight_nested_fence(#[case] source: &str, #[case] index: usize) {
+        let blocks = super::parse(source, &mut |_| None).unwrap();
+        let ContentBlock::BlockQuote { children } = &blocks[index] else {
+            panic!("{blocks:?}");
+        };
+        assert!(children.iter().any(
+            |block| matches!(block, ContentBlock::Preformatted { spans, .. }
+            if spans.iter().any(|span| span.text == "let" && span.color.is_some()))
+        ));
+    }
+
+    #[test]
+    fn highlight_legacy_and_current_parses_use_the_same_palette() {
+        let source = "```rust\nlet greeting = \"é中😀\";\n```";
+        let rendering = super::RenderOptions::from_cosmic(&cosmic::theme::Theme::dark());
+        let rendered = super::parse_with_options(source, rendering, &mut |_| None).unwrap();
+        let (legacy, _, current, _) =
+            super::parse_with_legacy_options(source, rendering, &mut |_| None).unwrap();
+        let get_colors = |blocks: &[ContentBlock]| {
+            let [ContentBlock::Preformatted { spans, .. }] = blocks else {
+                panic!("{blocks:?}");
+            };
+            spans
+                .iter()
+                .map(|span| (span.text.clone(), span.color))
+                .collect::<Vec<_>>()
+        };
+        let expected = get_colors(&rendered);
+        assert!(
+            expected
+                .iter()
+                .any(|(text, color)| text == "let" && color.is_some())
+        );
+        assert_eq!(get_colors(&legacy), expected);
+        assert_eq!(get_colors(&current), expected);
+    }
 
     #[test]
     fn legacy_parser_reconstructs_split_image_blocks() {
@@ -405,8 +607,9 @@ mod tests {
         let blocks = super::parse(source, &mut |_| None).unwrap();
         assert!(matches!(
             &blocks[0],
-            ContentBlock::Preformatted { text, language: Some(language), .. }
+            ContentBlock::Preformatted { text, language: Some(language), spans, .. }
                 if language == "plantuml" && text.contains("@startgantt")
+                    && spans.iter().all(|span| span.color.is_none())
         ));
     }
 
@@ -439,7 +642,8 @@ mod tests {
     fn invalid_mermaid_remains_visible_as_source() {
         let blocks = super::parse("```mermaid\nnot a diagram\n```", &mut |_| None).unwrap();
         assert!(
-            matches!(&blocks[0], ContentBlock::Preformatted { text, .. } if text.contains("not a diagram"))
+            matches!(&blocks[0], ContentBlock::Preformatted { text, spans, .. } if text.contains("not a diagram")
+                && spans.iter().all(|span| span.color.is_none()))
         );
     }
 

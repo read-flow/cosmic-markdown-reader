@@ -26,7 +26,7 @@ use cosmic::iced::keyboard::key::Named;
 use cosmic::widget;
 use cosmic::widget::about::About;
 use cosmic::widget::menu;
-use cosmic_markdown::diagram::DiagramPalette;
+use cosmic_markdown::RenderOptions;
 use cosmic_markdown::reader::Reader;
 use cosmic_markdown::reader::ReaderMessage;
 use cosmic_reader_layout::page_view::DualPageMode;
@@ -123,13 +123,13 @@ struct App {
     load_generation: u64,
     scroll_epoch: u64,
     position_can_save: bool,
-    /// Palette the current blocks' Mermaid diagrams were drawn in.
-    diagrams: DiagramPalette,
+    /// Theme snapshot used to render the current document.
+    render_options: RenderOptions,
 }
 
-/// Mermaid diagrams are drawn in the active COSMIC theme's colors.
-fn current_diagrams() -> DiagramPalette {
-    DiagramPalette::from_cosmic(cosmic::theme::active().cosmic())
+/// Capture the active theme for document rendering.
+fn current_render_options() -> RenderOptions {
+    RenderOptions::from_cosmic(&cosmic::theme::active())
 }
 
 fn collapsed_branches(depths: impl Iterator<Item = usize>) -> HashSet<usize> {
@@ -193,9 +193,9 @@ fn parse_document(
     path: &Path,
     source: &str,
     fetch_remote: bool,
-    diagrams: DiagramPalette,
+    render_options: RenderOptions,
 ) -> Result<(Vec<cosmic_reader_layout::ContentBlock>, bool), String> {
-    parse_document_inner(path, source, fetch_remote, false, diagrams)
+    parse_document_inner(path, source, fetch_remote, false, render_options)
         .map(|(blocks, remote, _)| (blocks, remote))
 }
 
@@ -204,7 +204,7 @@ fn parse_document_inner(
     source: &str,
     fetch_remote: bool,
     migrate: bool,
-    diagrams: DiagramPalette,
+    render_options: RenderOptions,
 ) -> Result<
     (
         Vec<cosmic_reader_layout::ContentBlock>,
@@ -272,12 +272,12 @@ fn parse_document_inner(
     };
     let (blocks, migration) = if migrate {
         let (legacy, old_images, current, new_images) =
-            cosmic_markdown::parse_with_legacy(source, diagrams, &mut resolve)
+            cosmic_markdown::parse_with_legacy_options(source, render_options, &mut resolve)
                 .map_err(|e| e.to_string())?;
         (current, Some((legacy, old_images, new_images)))
     } else {
         (
-            cosmic_markdown::parse_with_palette(source, diagrams, &mut resolve)
+            cosmic_markdown::parse_with_options(source, render_options, &mut resolve)
                 .map_err(|e| e.to_string())?,
             None,
         )
@@ -287,7 +287,7 @@ fn parse_document_inner(
 
 fn load_initial(
     path: &Path,
-    diagrams: DiagramPalette,
+    render_options: RenderOptions,
 ) -> Result<
     (
         Vec<cosmic_reader_layout::ContentBlock>,
@@ -303,7 +303,7 @@ fn load_initial(
         .and_then(|config| read_position(&config, path))
         .is_some_and(|(_, legacy)| legacy);
     let (blocks, has_remote, migration) =
-        parse_document_inner(path, &source, false, migrate, diagrams)?;
+        parse_document_inner(path, &source, false, migrate, render_options)?;
     Ok((blocks, has_remote, source, migration))
 }
 
@@ -373,14 +373,14 @@ impl App {
     fn open(&mut self, path: PathBuf, fragment: Option<String>) -> Task<Action<Message>> {
         self.load_generation = self.load_generation.wrapping_add(1);
         let generation = self.load_generation;
-        self.diagrams = current_diagrams();
-        let diagrams = self.diagrams;
+        self.render_options = current_render_options();
+        let render_options = self.render_options;
         Task::perform(
             async move {
                 let path = path.canonicalize().unwrap_or(path);
                 let load_path = path.clone();
                 let result =
-                    tokio::task::spawn_blocking(move || load_initial(&load_path, diagrams))
+                    tokio::task::spawn_blocking(move || load_initial(&load_path, render_options))
                         .await
                         .map_err(|e| e.to_string())
                         .and_then(|r| r);
@@ -510,7 +510,7 @@ impl Application for App {
             load_generation: 0,
             scroll_epoch: 0,
             position_can_save: true,
-            diagrams: current_diagrams(),
+            render_options: current_render_options(),
             context_page: ContextPage::About,
             about: About::default()
                 .name(fl!("app-title"))
@@ -795,11 +795,11 @@ impl Application for App {
                 self.path = Some(path.clone());
                 self.error = None;
                 let images = if has_remote {
-                    let diagrams = self.diagrams;
+                    let render_options = self.render_options;
                     Task::perform(
                         async move {
                             tokio::task::spawn_blocking(move || {
-                                parse_document(&path, &source, true, diagrams)
+                                parse_document(&path, &source, true, render_options)
                                     .map(|(blocks, _)| blocks)
                             })
                             .await
@@ -862,7 +862,7 @@ impl Application for App {
                 if let Some(path) = self
                     .path
                     .clone()
-                    .filter(|_| current_diagrams() != self.diagrams)
+                    .filter(|_| current_render_options() != self.render_options)
                 {
                     return self.open(path, None);
                 }
@@ -1239,7 +1239,7 @@ mod tests {
         .unwrap();
         let document = dir.path().join("docs/test.md");
         std::fs::write(&document, "![picture](../image.svg)").unwrap();
-        let (blocks, _, _, _) = load_initial(&document, DiagramPalette::default()).unwrap();
+        let (blocks, _, _, _) = load_initial(&document, RenderOptions::default()).unwrap();
         assert!(blocks.iter().any(
             |b| matches!(b, cosmic_reader_layout::ContentBlock::Svg { content, .. } if content.contains("<svg"))
         ));
@@ -1295,7 +1295,7 @@ mod tests {
     }
 
     #[test]
-    fn downloads_remote_image() {
+    fn remote_image_refresh_retains_the_initial_code_palette() {
         use std::io::Read as _;
         use std::io::Write as _;
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -1310,10 +1310,26 @@ mod tests {
         });
         let dir = tempfile::tempdir().unwrap();
         let document = dir.path().join("test.md");
-        std::fs::write(&document, format!("![remote](http://{address}/image?id=1)")).unwrap();
-        let source = std::fs::read_to_string(&document).unwrap();
-        let (blocks, _) =
-            parse_document(&document, &source, true, DiagramPalette::default()).unwrap();
+        std::fs::write(
+            &document,
+            format!("```rust\nlet value = 42;\n```\n\n![remote](http://{address}/image?id=1)"),
+        )
+        .unwrap();
+        let rendering = RenderOptions::from_cosmic(&cosmic::theme::Theme::dark());
+        let (initial, remote, source, _) = load_initial(&document, rendering).unwrap();
+        assert!(remote);
+        let (blocks, _) = parse_document(&document, &source, true, rendering).unwrap();
+        let keyword_color = |blocks: &[cosmic_reader_layout::ContentBlock]| match &blocks[0] {
+            cosmic_reader_layout::ContentBlock::Preformatted { spans, .. } => spans
+                .iter()
+                .find(|span| span.text == "let")
+                .and_then(|span| span.color)
+                .unwrap(),
+            other => panic!("expected preformatted code, got {other:?}"),
+        };
+        let light = cosmic_markdown::parse(&source, &mut |_| None).unwrap();
+        assert_ne!(keyword_color(&initial), keyword_color(&light));
+        assert_eq!(keyword_color(&initial), keyword_color(&blocks));
         server.join().unwrap();
         assert!(blocks.iter().any(
             |b| matches!(b, cosmic_reader_layout::ContentBlock::Svg { content, .. } if content.contains("<svg"))
@@ -1334,7 +1350,7 @@ mod tests {
             ),
         )
         .unwrap();
-        let (blocks, remote, _, _) = load_initial(&document, DiagramPalette::default()).unwrap();
+        let (blocks, remote, _, _) = load_initial(&document, RenderOptions::default()).unwrap();
         assert!(remote);
         assert!(blocks.iter().any(|b| matches!(b, cosmic_reader_layout::ContentBlock::Paragraph { text, .. } if text.contains("Readable text"))));
         assert_eq!(

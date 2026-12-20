@@ -122,6 +122,7 @@ jobs:
           iconutil -c icns "$iconset" -o "$app/Contents/Resources/AppIcon.icns"
 
           cp "target/release/$APP" "$app/Contents/MacOS/"
+          cp "$APP/resources/THIRD-PARTY-NOTICES.txt" "$app/Contents/Resources/"
           exe="$app/Contents/MacOS/$APP"
           # Copy non-system libraries into the bundle, so the binary does not
           # depend on paths from the build machine.

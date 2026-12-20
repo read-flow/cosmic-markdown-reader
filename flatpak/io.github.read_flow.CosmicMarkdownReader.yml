@@ -34,6 +34,8 @@ modules:
       - ./rust-dist/install.sh --prefix="$(pwd)/rust-toolchain" --without=rust-docs
       - cargo --offline build --release -p cosmic-markdown-reader
       - install -Dm755 target/release/cosmic-markdown-reader /app/bin/cosmic-markdown-reader
+      - install -Dm644 cosmic-markdown-reader/resources/THIRD-PARTY-NOTICES.txt
+        /app/share/doc/cosmic-markdown-reader/THIRD-PARTY-NOTICES.txt
       - install -Dm644 cosmic-markdown-reader/resources/io.github.read_flow.CosmicMarkdownReader.desktop
         /app/share/applications/io.github.read_flow.CosmicMarkdownReader.desktop
       - install -Dm644 cosmic-markdown-reader/resources/io.github.read_flow.CosmicMarkdownReader.svg
