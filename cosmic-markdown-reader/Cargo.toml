@@ -11,7 +11,7 @@ repository = "https://github.com/read-flow/cosmic-markdown-reader"
 cosmic-markdown = { path = "../cosmic-markdown" }
 cosmic-reader-layout.workspace = true
 i18n-embed = { workspace = true, features = ["fluent-system", "desktop-requester"] }
-libloading = "0.8.9"
+libloading = "0.9.1"
 i18n-embed-fl.workspace = true
 libcosmic = { workspace = true, features = ["about", "wgpu"] }
 open.workspace = true
@@ -23,7 +23,7 @@ rust-embed.workspace = true
 serde = { version = "1", features = ["derive"] }
 sha2.workspace = true
 tokio = { workspace = true, features = ["rt"] }
-toml = "0.5"
+toml = "1.2"
 tracing.workspace = true
 tracing-subscriber = { workspace = true, features = ["std", "fmt", "json", "env-filter", "ansi"] }
 url.workspace = true

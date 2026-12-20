@@ -11,7 +11,6 @@ use cosmic::ApplicationExt;
 use cosmic::Element;
 use cosmic::Task;
 use cosmic::app::Core;
-use cosmic::app::context_drawer;
 use cosmic::cosmic_config::Config;
 use cosmic::cosmic_config::ConfigGet;
 use cosmic::cosmic_config::ConfigSet;
@@ -335,6 +334,41 @@ fn landing_card<'a>(content: impl Into<Element<'a, Message>>) -> Element<'a, Mes
 }
 
 impl App {
+    fn contents_sidebar(&self) -> Option<Element<'_, Action<Message>>> {
+        let condensed = self.core.is_condensed();
+        let visible = if condensed {
+            self.show_condensed_contents
+        } else {
+            self.show_contents
+        };
+        let reader = self.reader.as_ref().filter(|reader| {
+            visible && self.image.is_none() && reader.headings().next().is_some()
+        })?;
+        let entries: Vec<_> = reader
+            .headings()
+            .map(|(_, level, title)| (usize::from(level), title))
+            .collect();
+        let items = nav_items_from_depths(
+            &entries,
+            &self.collapsed_contents,
+            self.selected_contents,
+            Message::SelectContents,
+            Message::ToggleContentsBranch,
+        );
+        let tree = items
+            .into_iter()
+            .fold(NavTree::new().without_icon_placeholders(), NavTree::push);
+        Some(
+            widget::container(tree.view_with_spacing(0, 16.0).map(Action::App))
+                .width(if condensed {
+                    Length::Fill
+                } else {
+                    Length::Fixed(280.0)
+                })
+                .height(Length::Fill)
+                .into(),
+        )
+    }
     /// Welcome page for when no document is open: what the app does and how to start.
     /// @feature: reading.landing_page
     fn landing_page(&self) -> Element<'_, Message> {
@@ -685,57 +719,25 @@ impl Application for App {
         controls
     }
 
-    fn nav_bar(&self) -> Option<Element<'_, Action<Message>>> {
-        let condensed = self.core.is_condensed();
-        let visible = if condensed {
-            self.show_condensed_contents
-        } else {
-            self.show_contents
-        };
-        let reader = self.reader.as_ref().filter(|reader| {
-            visible && self.image.is_none() && reader.headings().next().is_some()
-        })?;
-        let entries: Vec<_> = reader
-            .headings()
-            .map(|(_, level, title)| (usize::from(level), title))
-            .collect();
-        let items = nav_items_from_depths(
-            &entries,
-            &self.collapsed_contents,
-            self.selected_contents,
-            Message::SelectContents,
-            Message::ToggleContentsBranch,
-        );
-        let tree = items
-            .into_iter()
-            .fold(NavTree::new().without_icon_placeholders(), NavTree::push);
-        Some(
-            widget::container(tree.view_with_spacing(0, 16.0).map(Action::App))
-                .width(if condensed {
-                    Length::Fill
-                } else {
-                    Length::Fixed(280.0)
-                })
-                .height(Length::Fill)
-                .into(),
-        )
+    fn nav_bar(&self) -> Element<'_, Action<Message>> {
+        self.contents_sidebar()
+            .unwrap_or_else(|| widget::space().into())
     }
-    fn context_drawer(&self) -> Option<context_drawer::ContextDrawer<'_, Message>> {
-        self.core
-            .window
-            .show_context
-            .then(|| match self.context_page {
-                ContextPage::About => context_drawer::about(
-                    &self.about,
-                    |url| Message::LaunchUrl(url.to_owned()),
-                    Message::ToggleContext(ContextPage::About),
-                ),
-                ContextPage::ViewSettings => context_drawer::context_drawer(
-                    self.view_settings(),
-                    Message::ToggleContext(ContextPage::ViewSettings),
-                )
-                .title(fl!("view-settings")),
-            })
+    fn context_drawer(&self) -> widget::ContextDrawer<'_, Message> {
+        if !self.core.show_context() {
+            return widget::context_drawer_disabled();
+        }
+        match self.context_page {
+            ContextPage::About => widget::context_drawer(
+                widget::about(&self.about, |url| Message::LaunchUrl(url.to_owned())),
+                Message::ToggleContext(ContextPage::About),
+            ),
+            ContextPage::ViewSettings => widget::context_drawer(
+                self.view_settings(),
+                Message::ToggleContext(ContextPage::ViewSettings),
+            )
+            .title(fl!("view-settings")),
+        }
     }
     fn header_center(&self) -> Vec<Element<'_, Message>> {
         vec![
@@ -1010,7 +1012,7 @@ impl Application for App {
             Message::ToggleContext(page) => {
                 self.show_condensed_contents = false;
                 if self.context_page == page {
-                    self.set_show_context(!self.core.window.show_context);
+                    self.set_show_context(!self.core.show_context());
                 } else {
                     self.context_page = page;
                     self.set_show_context(true);
@@ -1190,13 +1192,13 @@ mod tests {
     fn context_pages_toggle_and_switch_without_closing() {
         let (mut app, _) = App::init(Core::default(), None);
         let _ = app.update(Message::ToggleContext(ContextPage::ViewSettings));
-        assert!(app.core.window.show_context);
+        assert!(app.core.show_context());
         assert_eq!(app.context_page, ContextPage::ViewSettings);
         let _ = app.update(Message::ToggleContext(ContextPage::About));
-        assert!(app.core.window.show_context);
+        assert!(app.core.show_context());
         assert_eq!(app.context_page, ContextPage::About);
         let _ = app.update(Message::ToggleContext(ContextPage::About));
-        assert!(!app.core.window.show_context);
+        assert!(!app.core.show_context());
     }
 
     #[test]
@@ -1326,12 +1328,12 @@ mod tests {
         let (mut app, _) = App::init(Core::default(), None);
         let blocks = cosmic_markdown::parse("A paragraph.", &mut |_| None).unwrap();
         app.reader = Some(Reader::new(blocks));
-        assert!(app.nav_bar().is_none());
+        assert!(app.contents_sidebar().is_none());
         let blocks = cosmic_markdown::parse("# Heading", &mut |_| None).unwrap();
         app.reader = Some(Reader::new(blocks));
-        assert!(app.nav_bar().is_some());
+        assert!(app.contents_sidebar().is_some());
         let _ = app.update(Message::ToggleContents);
-        assert!(app.nav_bar().is_none());
+        assert!(app.contents_sidebar().is_none());
     }
 
     #[test]
@@ -1837,14 +1839,14 @@ mod tests {
         app.reader = Some(reader);
         let view = || {
             widget::Row::new()
-                .push(app.nav_bar().expect("contents sidebar"))
+                .push(app.contents_sidebar().expect("contents sidebar"))
                 .push(app.view().map(Action::App))
                 .height(Length::Fill)
         };
         cosmic_golden::assert_snapshot!("markdown_with_contents", view().into(), 1000, 700);
         app.collapsed_contents.clear();
         let expanded = widget::Row::new()
-            .push(app.nav_bar().expect("contents sidebar"))
+            .push(app.contents_sidebar().expect("contents sidebar"))
             .push(app.view().map(Action::App))
             .height(Length::Fill);
         cosmic_golden::assert_snapshot!("markdown_contents_expanded", expanded.into(), 1000, 700);
@@ -1852,6 +1854,18 @@ mod tests {
         cosmic_golden::assert_snapshot!("markdown_menus", header.into(), 500, 48);
         let controls = widget::Row::with_children(app.header_end()).spacing(8);
         cosmic_golden::assert_snapshot!("markdown_header_controls", controls.into(), 600, 48);
+    }
+
+    fn settings_drawer(app: &App, width: f32) -> Element<'_, Message> {
+        widget::container(
+            widget::Column::new()
+                .spacing(12)
+                .push(widget::text::title4(fl!("view-settings")))
+                .push(app.view_settings()),
+        )
+        .width(Length::Fixed(width))
+        .padding(16)
+        .into()
     }
 
     #[tokio::test]
@@ -1866,16 +1880,7 @@ mod tests {
             let _ = app.update(Message::ToggleContext(ContextPage::ViewSettings));
             for scrolling in [true, false] {
                 app.reader.as_mut().unwrap().scrolling = scrolling;
-                let context = app.context_drawer().expect("view settings drawer");
-                let drawer: Element<'_, Message> = widget::ContextDrawer::new_inner(
-                    context.title,
-                    context.actions,
-                    context.header,
-                    context.footer,
-                    context.content,
-                    context.on_close,
-                    420.0,
-                );
+                let drawer = settings_drawer(&app, 420.0);
                 let mode = if scrolling { "scroll" } else { "pages" };
                 cosmic_golden::assert_snapshot!(
                     &format!("markdown_settings_{language}_{mode}"),
@@ -1884,16 +1889,7 @@ mod tests {
                     600
                 );
                 if language == "fr" && !scrolling {
-                    let context = app.context_drawer().expect("view settings drawer");
-                    let narrow: Element<'_, Message> = widget::ContextDrawer::new_inner(
-                        context.title,
-                        context.actions,
-                        context.header,
-                        context.footer,
-                        context.content,
-                        context.on_close,
-                        320.0,
-                    );
+                    let narrow = settings_drawer(&app, 320.0);
                     cosmic_golden::assert_snapshot!(
                         "markdown_settings_fr_narrow",
                         narrow,
