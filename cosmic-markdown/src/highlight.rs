@@ -189,9 +189,7 @@ impl CodeHighlighter {
             *original = spans;
         }
     }
-}
 
-impl CodeHighlighter {
     /// Built-in languages resolve first; otherwise only registered custom IDs match.
     fn grammar_key(&self, tag: &str) -> Option<String> {
         if let Some(name) = bundled_language(tag) {
