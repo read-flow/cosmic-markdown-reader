@@ -522,6 +522,115 @@ mod tests {
         );
     }
 
+    const HIGHLIGHTED_CODE: &str =
+        include_str!("../../cosmic-markdown-reader/fixtures/highlighted-code.md");
+
+    #[test]
+    fn highlighted_code_keeps_its_text_and_legacy_source_position() {
+        let options = crate::RenderOptions::default();
+        let (legacy, old_images, blocks, new_images) =
+            crate::parse_with_legacy_options(HIGHLIGHTED_CODE, options, &mut |_| None).unwrap();
+        let ContentBlock::Preformatted { text, spans, .. } = &blocks[0] else {
+            panic!("expected the Rust fence");
+        };
+        let (_, fence) = HIGHLIGHTED_CODE.split_once("```rust\n").unwrap();
+        let (expected, _) = fence.split_once("```").unwrap();
+        assert_eq!(text, expected);
+        assert_eq!(
+            spans
+                .iter()
+                .map(|span| span.text.as_str())
+                .collect::<String>(),
+            *text
+        );
+        let token = spans
+            .iter()
+            .find(|span| span.text.contains("second line"))
+            .unwrap();
+        assert!(token.text.starts_with('"') && token.text.ends_with('"'));
+        assert!(token.color.is_some());
+
+        let position = PageAnchor {
+            block: 0,
+            cut: BlockCut {
+                child: 0,
+                char_offset: text[..text.find("second line").unwrap()].chars().count() + 2,
+            },
+        };
+        assert_eq!(
+            crate::migration::map_anchor(&legacy, &blocks, &old_images, &new_images, position),
+            Some(position)
+        );
+
+        let nested = blocks
+            .iter()
+            .filter_map(cosmic_reader_layout::render::container_children)
+            .flatten()
+            .find_map(|block| match block {
+                ContentBlock::Preformatted { text, spans, .. } if text.contains("nested") => {
+                    Some(spans)
+                }
+                _ => None,
+            })
+            .expect("code under the list item");
+        assert!(
+            nested
+                .iter()
+                .any(|span| span.text == "let" && span.color.is_some())
+        );
+    }
+
+    #[test]
+    fn copying_a_clipped_code_block_returns_its_entire_source() {
+        use cosmic::iced::core::clipboard;
+        use cosmic::iced::mouse;
+        use cosmic::iced::runtime::user_interface::Cache;
+        use cosmic::iced::runtime::user_interface::UserInterface;
+        use cosmic_reader_layout::measure::headless_renderer;
+        use cosmic_reader_layout::render::RenderMessage;
+
+        let blocks = crate::parse(HIGHLIGHTED_CODE, &mut |_| None).unwrap();
+        let reader = Reader::new(blocks);
+        reader.viewport.set((390.0, 135.0));
+        reader.page_area.set((390.0, 135.0));
+        let next = reader.layout().unwrap().pages[1].anchor();
+        assert_eq!(next.block, 0);
+        let block = &reader.blocks()[0];
+        let ContentBlock::Preformatted { text, .. } = block else {
+            panic!("expected the Rust fence");
+        };
+        let context = reader.context(135.0);
+        let fragment = render_block_part(
+            &context,
+            block,
+            BlockCut::default(),
+            Some(next.cut),
+            BlockHighlight::None,
+        );
+        let mut renderer = headless_renderer();
+        let mut ui = UserInterface::build(
+            fragment,
+            cosmic::iced::Size::new(390.0, 135.0),
+            Cache::default(),
+            &mut renderer,
+        );
+        let mut messages = Vec::new();
+        ui.update(
+            &[
+                cosmic::iced::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),
+                cosmic::iced::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)),
+            ],
+            mouse::Cursor::Available(cosmic::iced::Point::new(380.0, 8.0)),
+            &mut renderer,
+            &mut clipboard::Null,
+            &mut messages,
+        );
+        assert!(
+            matches!(messages.as_slice(), [RenderMessage::CopyCodeBlock(source)] if source == text),
+            "{messages:?}"
+        );
+    }
+
     #[tokio::test]
     async fn mermaid_diagram_golden() {
         cosmic_golden::init();

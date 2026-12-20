@@ -30,13 +30,10 @@ impl Default for CodePalette {
 impl CodePalette {
     /// Pick colors against the secondary container used by preformatted blocks.
     pub fn from_cosmic(theme: &cosmic::theme::Theme) -> Self {
-        let surface = theme.cosmic().secondary(theme.transparent).base;
-        let page = theme.cosmic().background(theme.transparent).base;
-        let background = luminance([
-            composite(surface.red, page.red, surface.alpha),
-            composite(surface.green, page.green, surface.alpha),
-            composite(surface.blue, page.blue, surface.alpha),
-        ]);
+        // The shared renderer draws monospaced spans over the opaque
+        // secondary surface, even when the window uses transparency.
+        let surface = theme.cosmic().secondary(false).base;
+        let background = luminance([surface.red, surface.green, surface.blue]);
         let readable = |dark, light| readable_color(background, dark, light);
         Self {
             comment: readable([79, 91, 108], [173, 186, 205]),
@@ -60,10 +57,6 @@ impl CodePalette {
             _ => None,
         }
     }
-}
-
-fn composite(foreground: f32, background: f32, alpha: f32) -> f32 {
-    foreground * alpha + background * (1.0 - alpha)
 }
 
 fn luminance(rgb: [f32; 3]) -> f32 {
@@ -155,7 +148,20 @@ fn apply_captures(
         // Validate raw captures before the engine's renderer normalizes them.
         text.get(capture.start as usize..capture.end as usize)?;
     }
-    let tokens = spans_to_flat_tokens(text, captures);
+    let trimmed_len = text.trim_end_matches('\n').len();
+    let tokens = if captures
+        .iter()
+        .any(|capture| capture.end as usize > trimmed_len)
+    {
+        // Arborium trims trailing LFs before flattening and skips events beyond
+        // that boundary. Keep the original bounds with an uncaptured sentinel.
+        let mut source = String::with_capacity(text.len() + 1);
+        source.push_str(text);
+        source.push(' ');
+        spans_to_flat_tokens(&source, captures)
+    } else {
+        spans_to_flat_tokens(text, captures)
+    };
     if tokens
         .iter()
         .all(|token| palette.color(token.tag).is_none())
@@ -317,6 +323,26 @@ mod tests {
         }
     }
 
+    #[test]
+    fn highlight_keeps_captures_that_end_in_trailing_newlines() {
+        let palette = CodePalette::default();
+        let code = "x\n\n";
+        let result = apply_captures(
+            code,
+            &[span(code, 0)],
+            vec![capture(0, 2, "string", 0)],
+            palette,
+        )
+        .unwrap();
+        assert_eq!(
+            result
+                .iter()
+                .map(|span| (span.text.as_str(), span.color))
+                .collect::<Vec<_>>(),
+            [("x\n", Some(palette.string)), ("\n", None)]
+        );
+    }
+
     #[rstest]
     #[case(1, 2)]
     #[case(2, 20)]
@@ -338,9 +364,13 @@ mod tests {
     #[rstest]
     #[case(cosmic::theme::Theme::light())]
     #[case(cosmic::theme::Theme::dark())]
-    fn highlight_palette_contrasts_with_rendered_code_surface(#[case] theme: cosmic::theme::Theme) {
+    fn highlight_palette_contrasts_with_rendered_code_surface(
+        #[case] mut theme: cosmic::theme::Theme,
+        #[values(false, true)] transparent: bool,
+    ) {
+        theme.transparent = transparent;
         let palette = CodePalette::from_cosmic(&theme);
-        let style = cosmic::theme::Container::secondary(theme.cosmic(), theme.transparent);
+        let style = cosmic::theme::Container::secondary(theme.cosmic(), false);
         let Some(cosmic::iced::Background::Color(background)) = style.background else {
             panic!("expected a solid code surface");
         };

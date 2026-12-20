@@ -1294,6 +1294,224 @@ mod tests {
         );
     }
 
+    const HIGHLIGHTED_CODE: &str = include_str!("../fixtures/highlighted-code.md");
+
+    // COSMIC widgets consult the global theme as well as the renderer theme.
+    struct ThemedApp {
+        wrapper: cosmic::app::cosmic::Cosmic<App>,
+        original: cosmic::Theme,
+        _lock: std::sync::MutexGuard<'static, ()>,
+    }
+
+    impl ThemedApp {
+        fn new() -> Self {
+            let lock = GOLDEN_LOCK.lock().unwrap();
+            let original = cosmic::theme::active();
+            let (app, _) = App::init(Core::default(), None);
+            Self {
+                wrapper: cosmic::app::cosmic::Cosmic::new(app),
+                original,
+                _lock: lock,
+            }
+        }
+
+        fn set_theme(&mut self, theme: cosmic::Theme) {
+            let _ = self
+                .wrapper
+                .update(Action::Cosmic(cosmic::app::Action::AppThemeChange(theme)));
+        }
+    }
+
+    impl Drop for ThemedApp {
+        fn drop(&mut self) {
+            self.set_theme(self.original.clone());
+        }
+    }
+
+    #[test]
+    fn highlighted_code_light_and_dark_layout_goldens() {
+        use cosmic_reader_layout::ContentBlock;
+        use cosmic_reader_layout::pagination::char_offset_to_byte;
+
+        let mut app = ThemedApp::new();
+        cosmic_golden::init();
+        for (scheme, theme) in [
+            ("light", cosmic::Theme::light()),
+            ("dark", cosmic::Theme::dark()),
+        ] {
+            app.set_theme(theme.clone());
+            let (blocks, _) = parse_document(
+                &Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/highlighted-code.md"),
+                HIGHLIGHTED_CODE,
+                false,
+                current_render_options(),
+            )
+            .unwrap();
+            let mut reader = Reader::new(blocks);
+            let mut golden = cosmic_golden::HeadlessRenderer::with_theme(theme);
+            let scroll = golden.render(reader.view(), 390, 320);
+            cosmic_golden::assert_snapshot_rgba!(
+                &format!("highlighted_code_{scheme}_scroll"),
+                scroll,
+                390,
+                320
+            );
+
+            reader.scrolling = false;
+            reader.spread = DualPageMode::Off;
+            let first = golden.render(reader.view(), 390, 135);
+            reader.turn_page(true);
+            assert_eq!(reader.anchor.block, 0);
+            let ContentBlock::Preformatted { text, spans, .. } = &reader.blocks()[0] else {
+                panic!("expected the Rust fence");
+            };
+            let offset = char_offset_to_byte(text, reader.anchor.cut.char_offset);
+            let string_start = text.find('"').unwrap();
+            let string_end = text.rfind('"').unwrap();
+            assert!(
+                (string_start + 1..string_end).contains(&offset),
+                "page cut must be inside the string: {offset}"
+            );
+            let color = spans
+                .iter()
+                .find(|span| span.text.contains("second line"))
+                .unwrap()
+                .color
+                .unwrap();
+            let second = golden.render(reader.view(), 390, 135);
+            for (page, rgba) in [("first", first), ("continued", second)] {
+                assert!(
+                    rgba.as_chunks::<4>()
+                        .0
+                        .iter()
+                        .any(|pixel| pixel[..3] == color),
+                    "missing string color in {scheme} {page} page"
+                );
+                cosmic_golden::assert_snapshot_rgba!(
+                    &format!("highlighted_code_{scheme}_{page}"),
+                    rgba,
+                    390,
+                    135
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn theme_change_reloads_highlighted_code_at_the_open_reading_position() {
+        use std::future::poll_fn;
+        use std::sync::Arc;
+
+        use cosmic::cosmic_theme::ThemeMode;
+        use cosmic::iced::runtime::Action as RuntimeAction;
+        use cosmic::iced::runtime::task::into_stream;
+        use cosmic_reader_layout::ContentBlock;
+        use cosmic_reader_layout::pagination::BlockCut;
+
+        let dir = tempfile::tempdir().unwrap();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        let mut harness = ThemedApp::new();
+        let light = cosmic::Theme::system(Arc::new(cosmic::Theme::light().cosmic().clone()));
+        let keyword = |reader: &Reader| {
+            let ContentBlock::Preformatted { spans, .. } = &reader.blocks()[0] else {
+                panic!("expected the Rust fence");
+            };
+            spans
+                .iter()
+                .find(|span| span.text == "let")
+                .unwrap()
+                .color
+                .unwrap()
+        };
+
+        for scrolling in [true, false] {
+            harness.set_theme(light.clone());
+            let document = dir
+                .path()
+                .canonicalize()
+                .unwrap()
+                .join(format!("{scrolling}.md"));
+            std::fs::write(&document, HIGHLIGHTED_CODE).unwrap();
+            let config = Config::new_state(App::APP_ID, 1).unwrap();
+            let state_file = config
+                .user_path()
+                .unwrap()
+                .join(current_position_key(&document));
+            let (app, _) = App::init(Core::default(), None);
+            harness.wrapper.app = app;
+
+            let opening = harness.wrapper.app.open(document.clone(), None);
+            let next_action = |task| async move {
+                let mut stream = into_stream(task).expect("expected action");
+                poll_fn(|cx| stream.as_mut().poll_next(cx)).await.unwrap()
+            };
+            let RuntimeAction::Output(loaded @ Action::App(Message::Loaded(..))) =
+                runtime.block_on(next_action(opening))
+            else {
+                panic!("expected the initial document load");
+            };
+            let _ = harness.wrapper.update(loaded);
+
+            let app = &mut harness.wrapper.app;
+            let reader = app.reader.as_mut().unwrap();
+            reader.scrolling = scrolling;
+            let position = PageAnchor {
+                block: 0,
+                cut: BlockCut {
+                    child: 0,
+                    char_offset: 24,
+                },
+            };
+            reader.anchor = position;
+            app.scroll_y = if scrolling { 45.0 } else { 0.0 };
+            let old_color = keyword(reader);
+            let scroll_y = app.scroll_y;
+
+            let mode = ThemeMode {
+                is_dark: true,
+                auto_switch: false,
+            };
+            let changed =
+                harness
+                    .wrapper
+                    .update(Action::Cosmic(cosmic::app::Action::SystemThemeModeChange(
+                        vec![],
+                        mode,
+                    )));
+            assert!(cosmic::theme::is_dark());
+            let RuntimeAction::Output(changed @ Action::App(Message::SystemThemeChanged)) =
+                runtime.block_on(next_action(changed))
+            else {
+                panic!("expected an app notification after the COSMIC theme change");
+            };
+
+            let reload = harness.wrapper.update(changed);
+            let RuntimeAction::Output(loaded @ Action::App(Message::Loaded(..))) =
+                runtime.block_on(next_action(reload))
+            else {
+                panic!("expected the document reload");
+            };
+            let restore = harness.wrapper.update(loaded);
+            std::fs::remove_file(state_file).unwrap();
+
+            let app = &harness.wrapper.app;
+            let reader = app.reader.as_ref().unwrap();
+            assert_eq!(app.render_options, current_render_options());
+            assert_ne!(keyword(reader), old_color);
+            assert_eq!(reader.anchor, position);
+            assert_eq!(reader.scrolling, scrolling);
+            assert_eq!(app.scroll_y, scroll_y);
+            if scrolling {
+                assert!(matches!(
+                    runtime.block_on(next_action(restore)),
+                    RuntimeAction::Widget(_)
+                ));
+            }
+        }
+    }
+
     #[test]
     fn remote_image_refresh_retains_the_initial_code_palette() {
         use std::io::Read as _;
