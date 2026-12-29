@@ -5,6 +5,10 @@ All notable changes to this repository are documented here. Format follows
 
 ## [Unreleased]
 
+### Added
+
+- View settings can justify paragraphs, choose the font used for document text, and choose the monospace font used for code blocks.
+
 ## [0.2.0] - 2026-12-20
 
 ### Added

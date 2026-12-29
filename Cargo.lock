@@ -1240,8 +1240,8 @@ dependencies = [
 
 [[package]]
 name = "cosmic-reader-layout"
-version = "0.1.4"
-source = "git+https://github.com/read-flow/cosmic-reader-kit?tag=v0.1.4#2ff9bec590536831910a84ad0747697e4c878e1c"
+version = "0.2.1"
+source = "git+https://github.com/read-flow/cosmic-reader-kit?tag=v0.2.1#d62f115bab0671ec2f4dac0a0d379a4e316d1e9d"
 dependencies = [
  "base64 0.23.1",
  "cosmic-text",
@@ -1256,8 +1256,8 @@ dependencies = [
 
 [[package]]
 name = "cosmic-reader-widgets"
-version = "0.1.4"
-source = "git+https://github.com/read-flow/cosmic-reader-kit?tag=v0.1.4#2ff9bec590536831910a84ad0747697e4c878e1c"
+version = "0.2.1"
+source = "git+https://github.com/read-flow/cosmic-reader-kit?tag=v0.2.1#d62f115bab0671ec2f4dac0a0d379a4e316d1e9d"
 dependencies = [
  "libcosmic",
 ]

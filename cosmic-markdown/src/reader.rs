@@ -25,6 +25,7 @@ use cosmic_reader_layout::pagination::paginate_blocks;
 use cosmic_reader_layout::pagination::render_block_part;
 use cosmic_reader_layout::pagination::try_split_block;
 use cosmic_reader_layout::render::BlockHighlight;
+use cosmic_reader_layout::render::FontSettings;
 use cosmic_reader_layout::render::RenderContext;
 
 #[derive(Clone, Debug)]
@@ -40,6 +41,10 @@ pub struct Reader {
     inline_image_handles: cosmic_reader_layout::InlineImageHandles,
     pub anchor: PageAnchor,
     pub font_size: f32,
+    pub family: font::Family,
+    /// Monospace font family for code; `None` uses the theme's monospace font.
+    pub monospace: Option<&'static str>,
+    pub justify_paragraphs: bool,
     pub spread: DualPageMode,
     pub scrolling: bool,
     pub copy_code_label: fn() -> String,
@@ -95,6 +100,9 @@ impl Reader {
             inline_image_handles,
             anchor: PageAnchor::default(),
             font_size: 16.0,
+            family: font::Family::SansSerif,
+            monospace: None,
+            justify_paragraphs: false,
             spread: DualPageMode::Auto,
             scrolling: true,
             copy_code_label: || "Copy code".into(),
@@ -294,14 +302,29 @@ impl Reader {
             });
         24.0 + before + within
     }
+    fn fonts(&self) -> FontSettings {
+        FontSettings {
+            regular: cosmic::iced::Font {
+                family: self.family,
+                ..cosmic::iced::Font::default()
+            },
+            mono: match self.monospace {
+                Some(name) => cosmic::iced::Font {
+                    family: font::Family::Name(name),
+                    ..cosmic::iced::Font::MONOSPACE
+                },
+                None => cosmic::font::mono(),
+            },
+        }
+    }
     fn context(&self, height: f32) -> RenderContext<'_> {
         RenderContext {
-            justify_paragraphs: false,
+            justify_paragraphs: self.justify_paragraphs,
             font_size: self.font_size,
             copy_code_label: self.copy_code_label,
             open_image_label: self.open_image_label,
             open_link_label: self.open_link_label,
-            family: font::Family::SansSerif,
+            fonts: self.fonts(),
             max_image_height: height,
             image_handles: &self.handles,
             inline_image_handles: &self.inline_image_handles,
@@ -392,6 +415,19 @@ mod tests {
         assert_eq!(reader.heading_for_fragment("hello-world"), Some(0));
         assert_eq!(reader.heading_for_fragment("hello-world-1"), Some(1));
         assert_eq!(reader.heading_for_fragment("missing"), None);
+    }
+
+    #[test]
+    fn context_uses_justification_and_font_family() {
+        let blocks = crate::parse("Body", &mut |_| None).unwrap();
+        let mut reader = Reader::new(blocks);
+        reader.justify_paragraphs = true;
+        reader.family = font::Family::Serif;
+        reader.monospace = Some("Fira Mono");
+        let context = reader.context(100.0);
+        assert!(context.justify_paragraphs);
+        assert_eq!(context.fonts.regular.family, font::Family::Serif);
+        assert_eq!(context.fonts.mono.family, font::Family::Name("Fira Mono"));
     }
 
     #[test]

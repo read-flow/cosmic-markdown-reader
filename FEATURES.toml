@@ -33,6 +33,11 @@ description = "Highlight fenced code with tree-sitter grammars from user-enabled
 surfaces = ["cosmic"]
 
 [[feature]]
+id = "reading.markdown_text_style"
+description = "Justify paragraphs and choose the document and code block fonts from View settings"
+surfaces = ["cosmic"]
+
+[[feature]]
 id = "reading.landing_page"
 description = "Welcome page with getting-started guidance when no Markdown document is open"
 surfaces = ["cosmic"]

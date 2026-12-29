@@ -3,8 +3,9 @@
 Open a Markdown file from the command line or use **File → Open** in the reader.
 The contents sidebar navigates headings; use the arrows to expand or collapse
 sections. Open **View → View settings** or use the header’s view options button
-to adjust text size, switch between scrolling and pages, and select single,
-dual or automatic page layouts. Local
+to adjust text size, choose a font and a monospace font for code, justify
+paragraphs, switch between scrolling and pages, and select single, dual or
+automatic page layouts. Local
 Markdown links open in the reader; web links open in the system browser.
 Local and remote images are displayed in the document.
 

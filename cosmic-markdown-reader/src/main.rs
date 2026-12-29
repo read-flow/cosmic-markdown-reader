@@ -34,6 +34,7 @@ use cosmic_reader_layout::page_view::PageViewMessage;
 use cosmic_reader_layout::pagination::PageAnchor;
 use cosmic_reader_layout::render::BookImage;
 use cosmic_reader_layout::render::RenderMessage;
+use cosmic_reader_widgets::FontPicker;
 use cosmic_reader_widgets::NavTree;
 use cosmic_reader_widgets::nav_items_from_depths;
 use sha2::Digest;
@@ -68,6 +69,9 @@ enum Message {
         anchor: PageAnchor,
     },
     TextSize(f32),
+    SetJustifyParagraphs(bool),
+    FontOptionsLoaded(Vec<&'static str>),
+    FontPicker(FontTarget, FontPickerAction),
     SelectHeading(PageAnchor),
     SelectContents(usize),
     ToggleContents,
@@ -76,6 +80,29 @@ enum Message {
     CloseImage,
     ToggleContext(ContextPage),
     LaunchUrl(String),
+}
+
+/// Which font a font picker chooses.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum FontTarget {
+    Text,
+    Monospace,
+}
+
+#[derive(Clone, Debug)]
+enum FontPickerAction {
+    Open,
+    Close,
+    Query(String),
+    Select(String),
+}
+
+#[derive(Default)]
+struct FontPickerState {
+    options: Vec<&'static str>,
+    query: String,
+    value: String,
+    focused: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -125,6 +152,22 @@ struct App {
     position_can_save: bool,
     /// Theme snapshot used to render the current document.
     render_options: RenderOptions,
+    justify_paragraphs: bool,
+    font_family: FontFamily,
+    monospace_font: Option<&'static str>,
+    text_font_picker: FontPickerState,
+    monospace_font_picker: FontPickerState,
+}
+
+fn apply_text_style(
+    reader: &mut Reader,
+    justify_paragraphs: bool,
+    font_family: FontFamily,
+    monospace_font: Option<&'static str>,
+) {
+    reader.justify_paragraphs = justify_paragraphs;
+    reader.family = font_family.to_family();
+    reader.monospace = monospace_font;
 }
 
 /// Capture the active theme for document rendering.
@@ -317,6 +360,23 @@ fn is_markdown_path(path: &Path) -> bool {
         })
 }
 
+fn font_picker<'a>(
+    target: FontTarget,
+    picker: &'a FontPickerState,
+    selected: &'static str,
+    placeholder: String,
+) -> Element<'a, Message> {
+    FontPicker::new(&picker.options, placeholder, &picker.value, move |query| {
+        Message::FontPicker(target, FontPickerAction::Query(query))
+    })
+    .selected(selected)
+    .on_select(move |label| Message::FontPicker(target, FontPickerAction::Select(label)))
+    .on_open(Message::FontPicker(target, FontPickerAction::Open))
+    .on_close(Message::FontPicker(target, FontPickerAction::Close))
+    .focused(picker.focused)
+    .view()
+}
+
 fn landing_item<'a>(title: String, body: String) -> Element<'a, Message> {
     widget::Column::new()
         .spacing(4)
@@ -436,6 +496,7 @@ impl App {
         .height(Length::Fill)
         .into()
     }
+    /// @feature: reading.markdown_text_style
     fn view_settings(&self) -> Element<'_, Message> {
         let Some(reader) = self.reader.as_ref() else {
             return widget::Space::new().into();
@@ -465,6 +526,26 @@ impl App {
             ));
         }
         section = section.add(
+            widget::settings::item::builder(fl!("justify-paragraphs"))
+                .toggler(self.justify_paragraphs, Message::SetJustifyParagraphs),
+        );
+        section = section.add(
+            widget::settings::item::builder(fl!("font")).control(font_picker(
+                FontTarget::Text,
+                &self.text_font_picker,
+                self.font_family.label(),
+                fl!("font"),
+            )),
+        );
+        section = section.add(
+            widget::settings::item::builder(fl!("monospace-font")).control(font_picker(
+                FontTarget::Monospace,
+                &self.monospace_font_picker,
+                self.monospace_font.unwrap_or(fonts::SYSTEM_MONOSPACE),
+                fl!("monospace-font"),
+            )),
+        );
+        section = section.add(
             widget::settings::item::builder(format!(
                 "{} ({}px)",
                 fl!("text-size"),
@@ -475,6 +556,71 @@ impl App {
             ),
         );
         widget::settings::view_column(vec![section.into()]).into()
+    }
+
+    fn update_font_picker(
+        &mut self,
+        target: FontTarget,
+        action: FontPickerAction,
+    ) -> Task<Action<Message>> {
+        let picker = match target {
+            FontTarget::Text => &mut self.text_font_picker,
+            FontTarget::Monospace => &mut self.monospace_font_picker,
+        };
+        let selection = match action {
+            FontPickerAction::Open => {
+                picker.focused = true;
+                picker.query.clear();
+                return Task::none();
+            }
+            FontPickerAction::Close => {
+                picker.focused = false;
+                picker.query.clear();
+                return Task::none();
+            }
+            FontPickerAction::Query(query) => {
+                picker.query = query;
+                return Task::none();
+            }
+            FontPickerAction::Select(label) => {
+                picker.focused = false;
+                picker.query.clear();
+                picker
+                    .options
+                    .iter()
+                    .copied()
+                    .find(|option| *option == label)
+            }
+        };
+        match (target, selection) {
+            (_, None) => Task::none(),
+            (FontTarget::Text, Some(label)) => {
+                self.font_family = FontFamily::from_label(label);
+                self.scroll_epoch = self.scroll_epoch.wrapping_add(1);
+                if let Some(r) = &mut self.reader {
+                    apply_text_style(
+                        r,
+                        self.justify_paragraphs,
+                        self.font_family,
+                        self.monospace_font,
+                    );
+                }
+                Task::none()
+            }
+            (FontTarget::Monospace, Some(label)) => {
+                self.monospace_font = (label != fonts::SYSTEM_MONOSPACE).then_some(label);
+                self.scroll_epoch = self.scroll_epoch.wrapping_add(1);
+                if let Some(r) = &mut self.reader {
+                    apply_text_style(
+                        r,
+                        self.justify_paragraphs,
+                        self.font_family,
+                        self.monospace_font,
+                    );
+                }
+                Task::none()
+            }
+        }
     }
 
     fn save_position(&self) {
@@ -639,6 +785,11 @@ impl Application for App {
             scroll_epoch: 0,
             position_can_save: true,
             render_options: current_render_options(),
+            justify_paragraphs: false,
+            font_family: FontFamily::default(),
+            monospace_font: None,
+            text_font_picker: FontPickerState::default(),
+            monospace_font_picker: FontPickerState::default(),
             context_page: ContextPage::About,
             about: About::default()
                 .name(fl!("app-title"))
@@ -660,7 +811,16 @@ impl Application for App {
             }
             None => Task::none(),
         };
-        (app, task)
+        // Font enumeration shells out and can take seconds, so it runs off the UI thread.
+        let installed_fonts = Task::perform(
+            async {
+                tokio::task::spawn_blocking(fonts::installed_fonts)
+                    .await
+                    .unwrap_or_default()
+            },
+            |installed| Action::App(Message::FontOptionsLoaded(installed)),
+        );
+        (app, Task::batch([task, installed_fonts]))
     }
     fn header_start(&self) -> Vec<Element<'_, Message>> {
         let has_contents = self
@@ -844,6 +1004,12 @@ impl Application for App {
                 reader.copy_code_label = || fl!("copy-code");
                 reader.open_image_label = || fl!("open-image");
                 reader.open_link_label = || fl!("open-link");
+                apply_text_style(
+                    &mut reader,
+                    self.justify_paragraphs,
+                    self.font_family,
+                    self.monospace_font,
+                );
                 self.collapsed_contents =
                     collapsed_branches(reader.headings().map(|(_, level, _)| usize::from(level)));
                 self.selected_contents = None;
@@ -1092,6 +1258,28 @@ impl Application for App {
                     r.font_size = size.clamp(10.0, 32.0);
                 }
             }
+            Message::SetJustifyParagraphs(enabled) => {
+                self.justify_paragraphs = enabled;
+                self.scroll_epoch = self.scroll_epoch.wrapping_add(1);
+                if let Some(r) = &mut self.reader {
+                    apply_text_style(
+                        r,
+                        self.justify_paragraphs,
+                        self.font_family,
+                        self.monospace_font,
+                    );
+                }
+            }
+            Message::FontOptionsLoaded(installed) => {
+                self.text_font_picker.options = fonts::family_labels(&installed);
+                self.monospace_font_picker.options = fonts::monospace_labels(&installed);
+                self.text_font_picker.value = self.font_family.label().to_string();
+                self.monospace_font_picker.value = self
+                    .monospace_font
+                    .unwrap_or(fonts::SYSTEM_MONOSPACE)
+                    .to_string();
+            }
+            Message::FontPicker(target, action) => return self.update_font_picker(target, action),
             Message::ScrollInput => self.scroll_epoch = self.scroll_epoch.wrapping_add(1),
             Message::Reader(ReaderMessage::Scrolled(y)) => {
                 self.scroll_y = y;
@@ -1217,6 +1405,52 @@ mod tests {
         let _ = app.update(Message::SetPaginated(false));
         let _ = app.update(Message::SetPaginated(false));
         assert!(app.reader.as_ref().unwrap().scrolling);
+    }
+
+    #[test]
+    fn text_style_settings_update_the_reader() {
+        let blocks = cosmic_markdown::parse("# Title", &mut |_| None).unwrap();
+        let (mut app, _) = App::init(Core::default(), None);
+        app.reader = Some(Reader::new(blocks));
+        let _ = app.update(Message::SetJustifyParagraphs(true));
+        let _ = app.update(Message::FontOptionsLoaded(vec!["Fira Sans"]));
+        let _ = app.update(Message::FontPicker(
+            FontTarget::Text,
+            FontPickerAction::Open,
+        ));
+        let _ = app.update(Message::FontPicker(
+            FontTarget::Text,
+            FontPickerAction::Query("Fi".into()),
+        ));
+        let _ = app.update(Message::FontPicker(
+            FontTarget::Text,
+            FontPickerAction::Select("Fira Sans".into()),
+        ));
+        let reader = app.reader.as_ref().unwrap();
+        assert!(reader.justify_paragraphs);
+        assert_eq!(reader.family, cosmic::iced::font::Family::Name("Fira Sans"));
+        assert!(!app.text_font_picker.focused);
+        assert!(app.text_font_picker.query.is_empty());
+    }
+
+    #[test]
+    fn monospace_picker_sets_and_resets_the_monospace_font() {
+        let blocks = cosmic_markdown::parse("# Title", &mut |_| None).unwrap();
+        let (mut app, _) = App::init(Core::default(), None);
+        app.reader = Some(Reader::new(blocks));
+        let _ = app.update(Message::FontOptionsLoaded(vec!["Fira Mono"]));
+        let _ = app.update(Message::FontPicker(
+            FontTarget::Monospace,
+            FontPickerAction::Select("Fira Mono".into()),
+        ));
+        assert_eq!(app.monospace_font, Some("Fira Mono"));
+        assert_eq!(app.reader.as_ref().unwrap().monospace, Some("Fira Mono"));
+        let _ = app.update(Message::FontPicker(
+            FontTarget::Monospace,
+            FontPickerAction::Select(fonts::SYSTEM_MONOSPACE.into()),
+        ));
+        assert_eq!(app.monospace_font, None);
+        assert_eq!(app.reader.as_ref().unwrap().monospace, None);
     }
 
     #[test]
@@ -1902,6 +2136,8 @@ mod tests {
         i18n::select_languages(&["en".parse().unwrap()]);
     }
 }
+mod fonts;
 mod grammars;
 mod i18n;
+use fonts::FontFamily;
 use i18n::fl;
