@@ -9,6 +9,10 @@ All notable changes to this repository are documented here. Format follows
 
 - View settings can justify paragraphs, choose the font used for document text, and choose the monospace font used for code blocks.
 
+### Changed
+
+- Tables size their columns to their content, honour the width hints their markup carries, and shrink oversized tables to fit. Reader kit pin moves to `v0.4.0`.
+
 ## [0.2.0] - 2026-12-20
 
 ### Added

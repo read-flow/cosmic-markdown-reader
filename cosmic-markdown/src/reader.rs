@@ -239,8 +239,8 @@ impl Reader {
         self.anchor_at_offset(y).block
     }
     pub fn anchor_at_offset(&self, y: f32) -> PageAnchor {
-        let context = self.context(self.scroll_height.get().max(1.0));
-        let width = (self.scroll_width.get().min(800.0) - 48.0).max(1.0);
+        let width = Self::column_width(self.scroll_width.get());
+        let context = self.context(self.scroll_height.get().max(1.0), width);
         let mut measurer = self.measurer.borrow_mut();
         let mut offset = 24.0;
         for (index, block) in self.blocks.iter().enumerate() {
@@ -272,8 +272,8 @@ impl Reader {
         }
     }
     pub fn scroll_offset_for_anchor(&self, anchor: PageAnchor) -> f32 {
-        let context = self.context(self.scroll_height.get().max(1.0));
-        let width = (self.scroll_width.get().min(800.0) - 48.0).max(1.0);
+        let width = Self::column_width(self.scroll_width.get());
+        let context = self.context(self.scroll_height.get().max(1.0), width);
         let mut measurer = self.measurer.borrow_mut();
         let before: f32 = self
             .blocks
@@ -317,10 +317,11 @@ impl Reader {
             },
         }
     }
-    fn context(&self, height: f32) -> RenderContext<'_> {
+    fn context(&self, height: f32, content_width: f32) -> RenderContext<'_> {
         RenderContext {
             justify_paragraphs: self.justify_paragraphs,
             font_size: self.font_size,
+            content_width,
             copy_code_label: self.copy_code_label,
             open_image_label: self.open_image_label,
             open_link_label: self.open_link_label,
@@ -330,19 +331,39 @@ impl Reader {
             inline_image_handles: &self.inline_image_handles,
         }
     }
-    fn layout(&self) -> Option<PaginationLayout> {
+    /// The width the reading column draws at: the window width capped at the
+    /// 800-pixel column, minus the container's 24-pixel padding on each side.
+    /// Measurement and rendering must use the same width, so table split
+    /// points and column widths agree with what is drawn.
+    fn column_width(window_width: f32) -> f32 {
+        (window_width.min(800.0) - 48.0).max(1.0)
+    }
+    /// (text width, text height) of one page, or `None` while the page area
+    /// has not been measured yet.
+    fn page_size(&self) -> Option<(f32, f32)> {
         let area = self.page_area.get();
         if area.0 <= 0.0 || area.1 <= 0.0 {
             return None;
         }
         let gap = theme::active().cosmic().spacing.space_xxs as f32;
-        let (w, h) = page_text_size(area, self.spread.is_dual(self.viewport.get().0), gap, 16.0);
+        Some(page_text_size(
+            area,
+            self.spread.is_dual(self.viewport.get().0),
+            gap,
+            16.0,
+        ))
+    }
+    fn layout(&self) -> Option<PaginationLayout> {
+        let (w, h) = self.page_size()?;
+        let gap = theme::active().cosmic().spacing.space_xxs as f32;
         Some(paginate_blocks(
             &self.blocks,
             h,
             w,
             gap,
-            &self.context(h),
+            // Pages draw their blocks `w` wide; pagination measures them at
+            // the same width so split points match the drawing.
+            &self.context(h, w),
             &mut self.measurer.borrow_mut(),
         ))
     }
@@ -362,7 +383,7 @@ impl Reader {
             return widget::responsive(move |size| {
                 self.scroll_width.set(size.width);
                 self.scroll_height.set(size.height);
-                let context = self.context(size.height.max(1.0));
+                let context = self.context(size.height.max(1.0), Self::column_width(size.width));
                 let mut column = widget::Column::new().spacing(8).width(Length::Fill);
                 for block in &self.blocks {
                     column = column.push(
@@ -387,9 +408,13 @@ impl Reader {
             })
             .into();
         }
+        // PageView rebuilds the context with the real page width before it
+        // paginates and draws, so this width only matters until the page area
+        // is measured.
+        let (page_width, _) = self.page_size().unwrap_or((0.0, 0.0));
         PageView {
             blocks: &self.blocks,
-            context: self.context(0.0),
+            context: self.context(0.0, page_width),
             layout: None,
             current_page: 0,
             pending_anchor: Some(self.anchor),
@@ -424,8 +449,9 @@ mod tests {
         reader.justify_paragraphs = true;
         reader.family = font::Family::Serif;
         reader.monospace = Some("Fira Mono");
-        let context = reader.context(100.0);
+        let context = reader.context(100.0, 600.0);
         assert!(context.justify_paragraphs);
+        assert_eq!(context.content_width, 600.0);
         assert_eq!(context.fonts.regular.family, font::Family::Serif);
         assert_eq!(context.fonts.mono.family, font::Family::Name("Fira Mono"));
     }
@@ -643,7 +669,7 @@ mod tests {
         let ContentBlock::Preformatted { text, .. } = block else {
             panic!("expected the Rust fence");
         };
-        let context = reader.context(135.0);
+        let context = reader.context(135.0, 390.0);
         let fragment = render_block_part(
             &context,
             block,
