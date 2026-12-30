@@ -8,6 +8,7 @@ All notable changes to this repository are documented here. Format follows
 ### Added
 
 - View settings can justify paragraphs, choose the font used for document text, and choose the monospace font used for code blocks.
+- View settings are remembered across restarts.
 
 ### Changed
 

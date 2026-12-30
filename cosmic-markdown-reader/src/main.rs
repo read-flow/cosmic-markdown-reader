@@ -155,22 +155,133 @@ struct App {
     position_can_save: bool,
     /// Theme snapshot used to render the current document.
     render_options: RenderOptions,
-    justify_paragraphs: bool,
-    font_family: FontFamily,
-    monospace_font: Option<&'static str>,
+    preferences: ViewPreferences,
     text_font_picker: FontPickerState,
     monospace_font_picker: FontPickerState,
 }
 
-fn apply_text_style(
-    reader: &mut Reader,
+const VIEW_PREFERENCES_VERSION: u64 = 1;
+const MIN_TEXT_SIZE: f32 = 10.0;
+const MAX_TEXT_SIZE: f32 = 32.0;
+const DEFAULT_TEXT_SIZE: f32 = 16.0;
+
+const KEY_PAGINATED: &str = "paginated";
+const KEY_DUAL_PAGE: &str = "dual_page";
+const KEY_JUSTIFY_PARAGRAPHS: &str = "justify_paragraphs";
+const KEY_TEXT_FONT: &str = "text_font";
+const KEY_MONOSPACE_FONT: &str = "monospace_font";
+const KEY_TEXT_SIZE: &str = "text_size";
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct ViewPreferences {
+    scrolling: bool,
+    spread: DualPageMode,
     justify_paragraphs: bool,
     font_family: FontFamily,
     monospace_font: Option<&'static str>,
-) {
-    reader.justify_paragraphs = justify_paragraphs;
-    reader.family = font_family.to_family();
-    reader.monospace = monospace_font;
+    font_size: f32,
+}
+
+impl Default for ViewPreferences {
+    fn default() -> Self {
+        Self {
+            scrolling: true,
+            spread: DualPageMode::Auto,
+            justify_paragraphs: false,
+            font_family: FontFamily::default(),
+            monospace_font: None,
+            font_size: DEFAULT_TEXT_SIZE,
+        }
+    }
+}
+
+fn clamp_text_size(size: f32) -> f32 {
+    if size.is_finite() {
+        size.clamp(MIN_TEXT_SIZE, MAX_TEXT_SIZE)
+    } else {
+        DEFAULT_TEXT_SIZE
+    }
+}
+
+fn spread_key(spread: DualPageMode) -> &'static str {
+    match spread {
+        DualPageMode::Off => "off",
+        DualPageMode::Auto => "auto",
+        DualPageMode::On => "on",
+    }
+}
+
+fn spread_from_key(key: &str) -> Option<DualPageMode> {
+    match key {
+        "off" => Some(DualPageMode::Off),
+        "auto" => Some(DualPageMode::Auto),
+        "on" => Some(DualPageMode::On),
+        _ => None,
+    }
+}
+
+fn read_view_preferences(config: &Config) -> ViewPreferences {
+    let defaults = ViewPreferences::default();
+    let scrolling = config
+        .get::<bool>(KEY_PAGINATED)
+        .map(|paginated| !paginated)
+        .unwrap_or(defaults.scrolling);
+    let spread = config
+        .get::<String>(KEY_DUAL_PAGE)
+        .ok()
+        .and_then(|key| spread_from_key(&key))
+        .unwrap_or(defaults.spread);
+    let justify_paragraphs = config
+        .get::<bool>(KEY_JUSTIFY_PARAGRAPHS)
+        .unwrap_or(defaults.justify_paragraphs);
+    let font_family = config
+        .get::<String>(KEY_TEXT_FONT)
+        .map(|label| FontFamily::from_stored(&label))
+        .unwrap_or(defaults.font_family);
+    let monospace_font = config
+        .get::<String>(KEY_MONOSPACE_FONT)
+        .map(|label| fonts::monospace_from_stored(&label))
+        .unwrap_or(defaults.monospace_font);
+    let font_size = config
+        .get::<f32>(KEY_TEXT_SIZE)
+        .map(clamp_text_size)
+        .unwrap_or(defaults.font_size);
+    ViewPreferences {
+        scrolling,
+        spread,
+        justify_paragraphs,
+        font_family,
+        monospace_font,
+        font_size,
+    }
+}
+
+fn write_view_preferences(
+    config: &Config,
+    preferences: &ViewPreferences,
+) -> Result<(), cosmic::cosmic_config::Error> {
+    let transaction = config.transaction();
+    transaction.set(KEY_PAGINATED, !preferences.scrolling)?;
+    transaction.set(KEY_DUAL_PAGE, spread_key(preferences.spread))?;
+    transaction.set(KEY_JUSTIFY_PARAGRAPHS, preferences.justify_paragraphs)?;
+    transaction.set(KEY_TEXT_FONT, preferences.font_family.label())?;
+    transaction.set(
+        KEY_MONOSPACE_FONT,
+        preferences
+            .monospace_font
+            .unwrap_or(fonts::SYSTEM_MONOSPACE),
+    )?;
+    transaction.set(KEY_TEXT_SIZE, preferences.font_size)?;
+    transaction.commit()
+}
+
+fn apply_view_preferences(reader: &mut Reader, preferences: &ViewPreferences) {
+    reader.scrolling = preferences.scrolling;
+    reader.spread = preferences.spread;
+    reader.font_size = preferences.font_size;
+    reader.justify_paragraphs = preferences.justify_paragraphs;
+    reader.family = preferences.font_family.to_family();
+    reader.monospace = preferences.monospace_font;
 }
 
 /// Capture the active theme for document rendering.
@@ -530,14 +641,16 @@ impl App {
             ));
         }
         section = section.add(
-            widget::settings::item::builder(fl!("justify-paragraphs"))
-                .toggler(self.justify_paragraphs, Message::SetJustifyParagraphs),
+            widget::settings::item::builder(fl!("justify-paragraphs")).toggler(
+                self.preferences.justify_paragraphs,
+                Message::SetJustifyParagraphs,
+            ),
         );
         section = section.add(
             widget::settings::item::builder(fl!("font")).control(font_picker(
                 FontTarget::Text,
                 &self.text_font_picker,
-                self.font_family.label(),
+                self.preferences.font_family.label(),
                 fl!("font"),
             )),
         );
@@ -545,7 +658,9 @@ impl App {
             widget::settings::item::builder(fl!("monospace-font")).control(font_picker(
                 FontTarget::Monospace,
                 &self.monospace_font_picker,
-                self.monospace_font.unwrap_or(fonts::SYSTEM_MONOSPACE),
+                self.preferences
+                    .monospace_font
+                    .unwrap_or(fonts::SYSTEM_MONOSPACE),
                 fl!("monospace-font"),
             )),
         );
@@ -556,7 +671,12 @@ impl App {
                 reader.font_size.round() as u32
             ))
             .control(
-                widget::slider(10.0..=32.0, reader.font_size, Message::TextSize).step(1.0_f32),
+                widget::slider(
+                    MIN_TEXT_SIZE..=MAX_TEXT_SIZE,
+                    reader.font_size,
+                    Message::TextSize,
+                )
+                .step(1.0_f32),
             ),
         );
         widget::settings::view_column(vec![section.into()]).into()
@@ -580,8 +700,11 @@ impl App {
             FontPickerAction::Close => {
                 // Discard text typed but not picked: show the confirmed font.
                 let label = match target {
-                    FontTarget::Text => self.font_family.label(),
-                    FontTarget::Monospace => self.monospace_font.unwrap_or(fonts::SYSTEM_MONOSPACE),
+                    FontTarget::Text => self.preferences.font_family.label(),
+                    FontTarget::Monospace => self
+                        .preferences
+                        .monospace_font
+                        .unwrap_or(fonts::SYSTEM_MONOSPACE),
                 };
                 picker.focused = false;
                 picker.query = None;
@@ -607,29 +730,24 @@ impl App {
         match (target, selection) {
             (_, None) => Task::none(),
             (FontTarget::Text, Some(label)) => {
-                self.font_family = FontFamily::from_label(label);
+                self.preferences.font_family = FontFamily::from_label(label);
                 self.scroll_epoch = self.scroll_epoch.wrapping_add(1);
+                let preferences = self.preferences;
                 if let Some(r) = &mut self.reader {
-                    apply_text_style(
-                        r,
-                        self.justify_paragraphs,
-                        self.font_family,
-                        self.monospace_font,
-                    );
+                    apply_view_preferences(r, &preferences);
                 }
+                self.save_view_preferences();
                 Task::none()
             }
             (FontTarget::Monospace, Some(label)) => {
-                self.monospace_font = (label != fonts::SYSTEM_MONOSPACE).then_some(label);
+                self.preferences.monospace_font =
+                    (label != fonts::SYSTEM_MONOSPACE).then_some(label);
                 self.scroll_epoch = self.scroll_epoch.wrapping_add(1);
+                let preferences = self.preferences;
                 if let Some(r) = &mut self.reader {
-                    apply_text_style(
-                        r,
-                        self.justify_paragraphs,
-                        self.font_family,
-                        self.monospace_font,
-                    );
+                    apply_view_preferences(r, &preferences);
                 }
+                self.save_view_preferences();
                 Task::none()
             }
         }
@@ -654,6 +772,16 @@ impl App {
             )
         {
             tracing::warn!("could not save reading position: {error}");
+        }
+    }
+    fn save_view_preferences(&self) {
+        if cfg!(test) {
+            return;
+        }
+        if let Ok(config) = Config::new(Self::APP_ID, VIEW_PREFERENCES_VERSION)
+            && let Err(error) = write_view_preferences(&config, &self.preferences)
+        {
+            tracing::warn!("could not save view preferences: {error}");
         }
     }
     fn open(&mut self, path: PathBuf, fragment: Option<String>) -> Task<Action<Message>> {
@@ -775,6 +903,13 @@ impl Application for App {
         })
     }
     fn init(core: Core, path: Self::Flags) -> (Self, Task<Action<Message>>) {
+        let preferences = if cfg!(test) {
+            ViewPreferences::default()
+        } else {
+            Config::new(Self::APP_ID, VIEW_PREFERENCES_VERSION)
+                .map(|config| read_view_preferences(&config))
+                .unwrap_or_default()
+        };
         let mut app = Self {
             core,
             reader: None,
@@ -797,9 +932,7 @@ impl Application for App {
             scroll_epoch: 0,
             position_can_save: true,
             render_options: current_render_options(),
-            justify_paragraphs: false,
-            font_family: FontFamily::default(),
-            monospace_font: None,
+            preferences,
             text_font_picker: FontPickerState::default(),
             monospace_font_picker: FontPickerState::default(),
             context_page: ContextPage::About,
@@ -1016,20 +1149,17 @@ impl Application for App {
                 reader.copy_code_label = || fl!("copy-code");
                 reader.open_image_label = || fl!("open-image");
                 reader.open_link_label = || fl!("open-link");
-                apply_text_style(
-                    &mut reader,
-                    self.justify_paragraphs,
-                    self.font_family,
-                    self.monospace_font,
-                );
+                let preferences = self.preferences;
+                apply_view_preferences(&mut reader, &preferences);
                 self.collapsed_contents =
                     collapsed_branches(reader.headings().map(|(_, level, _)| usize::from(level)));
                 self.selected_contents = None;
                 self.show_condensed_contents = false;
                 self.scroll_y = 0.0;
                 self.position_can_save = true;
+                let mut restore_anchor = None;
                 if let Ok(config) = Config::new_state(Self::APP_ID, 1)
-                    && let Some(((block, child, char_offset, y, scrolling), legacy)) =
+                    && let Some(((block, child, char_offset, y, saved_scrolling), legacy)) =
                         read_position(&config, &path)
                 {
                     let saved = PageAnchor {
@@ -1051,6 +1181,7 @@ impl Application for App {
                     } else {
                         Some(saved)
                     };
+                    let mut anchor_restored = false;
                     if let Some(anchor) = anchor {
                         reader.anchor = anchor;
                         if let Some(block) = reader.blocks().get(reader.anchor.block) {
@@ -1059,18 +1190,24 @@ impl Application for App {
                                 reader.anchor.cut,
                             );
                         }
+                        anchor_restored = true;
                     } else {
                         self.position_can_save = false;
                         tracing::warn!(
                             "could not migrate saved Markdown position; retaining the legacy record"
                         );
                     }
-                    reader.scrolling = scrolling;
-                    self.scroll_y = y;
-                    if legacy && scrolling {
-                        tracing::warn!(
-                            "restoring legacy scroll offset approximately; old layout geometry is unavailable"
-                        );
+                    if reader.scrolling {
+                        if saved_scrolling {
+                            self.scroll_y = y;
+                            if legacy {
+                                tracing::warn!(
+                                    "restoring legacy scroll offset approximately; old layout geometry is unavailable"
+                                );
+                            }
+                        } else if anchor_restored {
+                            restore_anchor = Some(reader.anchor);
+                        }
                     }
                 }
                 let target = fragment
@@ -1101,6 +1238,16 @@ impl Application for App {
                     return Task::batch([
                         images,
                         Task::done(Action::App(Message::SelectHeading(anchor))),
+                    ]);
+                }
+                if let Some(anchor) = restore_anchor {
+                    return Task::batch([
+                        images,
+                        Task::done(Action::App(Message::RestoreScroll {
+                            generation: self.load_generation,
+                            epoch: self.scroll_epoch,
+                            anchor,
+                        })),
                     ]);
                 }
                 if scrolling && self.scroll_y > 0.0 {
@@ -1154,18 +1301,26 @@ impl Application for App {
                 }
             }
             Message::SetPaginated(paginated) => {
+                let scrolling = !paginated;
+                let preference_changed = self.preferences.scrolling != scrolling;
+                let reader_changed = self
+                    .reader
+                    .as_ref()
+                    .is_some_and(|reader| reader.scrolling != scrolling);
+                if !preference_changed && !reader_changed {
+                    return Task::none();
+                }
+                self.preferences.scrolling = scrolling;
+                self.scroll_epoch = self.scroll_epoch.wrapping_add(1);
                 if let Some(r) = &mut self.reader {
-                    if r.scrolling == !paginated {
-                        return Task::none();
-                    }
-                    self.scroll_epoch = self.scroll_epoch.wrapping_add(1);
                     if r.scrolling {
                         r.anchor = r.anchor_at_offset(self.scroll_y);
                     }
-                    r.scrolling = !paginated;
+                    r.scrolling = scrolling;
                     if r.scrolling {
                         let anchor = r.anchor;
                         self.save_position();
+                        self.save_view_preferences();
                         return Task::done(Action::App(Message::RestoreScroll {
                             generation: self.load_generation,
                             epoch: self.scroll_epoch,
@@ -1174,6 +1329,7 @@ impl Application for App {
                     }
                 }
                 self.save_position();
+                self.save_view_preferences();
             }
             Message::ToggleContents => {
                 if self.core.is_condensed() {
@@ -1202,9 +1358,11 @@ impl Application for App {
                 }
             }
             Message::Spread(spread) => {
+                self.preferences.spread = spread;
                 if let Some(r) = &mut self.reader {
                     r.spread = spread;
                 }
+                self.save_view_preferences();
             }
             Message::CloseImage => self.image = None,
             Message::RestoreScroll {
@@ -1265,28 +1423,29 @@ impl Application for App {
                 }
             }
             Message::TextSize(size) => {
+                let size = clamp_text_size(size);
+                self.preferences.font_size = size;
                 self.scroll_epoch = self.scroll_epoch.wrapping_add(1);
                 if let Some(r) = &mut self.reader {
-                    r.font_size = size.clamp(10.0, 32.0);
+                    r.font_size = size;
                 }
+                self.save_view_preferences();
             }
             Message::SetJustifyParagraphs(enabled) => {
-                self.justify_paragraphs = enabled;
+                self.preferences.justify_paragraphs = enabled;
                 self.scroll_epoch = self.scroll_epoch.wrapping_add(1);
+                let preferences = self.preferences;
                 if let Some(r) = &mut self.reader {
-                    apply_text_style(
-                        r,
-                        self.justify_paragraphs,
-                        self.font_family,
-                        self.monospace_font,
-                    );
+                    apply_view_preferences(r, &preferences);
                 }
+                self.save_view_preferences();
             }
             Message::FontOptionsLoaded(installed) => {
                 self.text_font_picker.options = fonts::family_labels(&installed);
                 self.monospace_font_picker.options = fonts::monospace_labels(&installed);
-                self.text_font_picker.value = self.font_family.label().to_string();
+                self.text_font_picker.value = self.preferences.font_family.label().to_string();
                 self.monospace_font_picker.value = self
+                    .preferences
                     .monospace_font
                     .unwrap_or(fonts::SYSTEM_MONOSPACE)
                     .to_string();
@@ -1384,6 +1543,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 #[cfg(test)]
 mod tests {
+    use rstest::rstest;
+
     use super::*;
 
     static GOLDEN_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -1482,14 +1643,148 @@ mod tests {
             FontTarget::Monospace,
             FontPickerAction::Select("Fira Mono".into()),
         ));
-        assert_eq!(app.monospace_font, Some("Fira Mono"));
+        assert_eq!(app.preferences.monospace_font, Some("Fira Mono"));
         assert_eq!(app.reader.as_ref().unwrap().monospace, Some("Fira Mono"));
         let _ = app.update(Message::FontPicker(
             FontTarget::Monospace,
             FontPickerAction::Select(fonts::SYSTEM_MONOSPACE.into()),
         ));
-        assert_eq!(app.monospace_font, None);
+        assert_eq!(app.preferences.monospace_font, None);
         assert_eq!(app.reader.as_ref().unwrap().monospace, None);
+    }
+
+    #[test]
+    fn view_settings_update_the_preferences() {
+        let blocks = cosmic_markdown::parse("# Title", &mut |_| None).unwrap();
+        let (mut app, _) = App::init(Core::default(), None);
+        app.reader = Some(Reader::new(blocks));
+        let _ = app.update(Message::TextSize(24.0));
+        let _ = app.update(Message::Spread(DualPageMode::On));
+        let _ = app.update(Message::SetPaginated(false));
+        let _ = app.update(Message::SetJustifyParagraphs(true));
+        let _ = app.update(Message::FontOptionsLoaded(vec!["Fira Sans", "Fira Mono"]));
+        let _ = app.update(Message::FontPicker(
+            FontTarget::Text,
+            FontPickerAction::Select("Serif".into()),
+        ));
+        let _ = app.update(Message::FontPicker(
+            FontTarget::Monospace,
+            FontPickerAction::Select("Fira Mono".into()),
+        ));
+        assert_eq!(
+            app.preferences,
+            ViewPreferences {
+                scrolling: true,
+                spread: DualPageMode::On,
+                justify_paragraphs: true,
+                font_family: FontFamily::Serif,
+                monospace_font: Some("Fira Mono"),
+                font_size: 24.0,
+            }
+        );
+        let reader = app.reader.as_ref().unwrap();
+        assert!(reader.scrolling);
+        assert_eq!(reader.spread, DualPageMode::On);
+        assert!(reader.justify_paragraphs);
+        assert_eq!(reader.family, cosmic::iced::font::Family::Serif);
+        assert_eq!(reader.monospace, Some("Fira Mono"));
+        assert_eq!(reader.font_size, 24.0);
+    }
+
+    #[test]
+    fn view_preferences_round_trip_through_config() {
+        let dir = tempfile::tempdir().unwrap();
+        let config =
+            Config::with_custom_path(App::APP_ID, VIEW_PREFERENCES_VERSION, dir.path().into())
+                .unwrap();
+        let preferences = ViewPreferences {
+            scrolling: false,
+            spread: DualPageMode::On,
+            justify_paragraphs: true,
+            font_family: FontFamily::Named("Fira Sans"),
+            monospace_font: Some("Fira Mono"),
+            font_size: 21.0,
+        };
+        write_view_preferences(&config, &preferences).unwrap();
+        assert_eq!(read_view_preferences(&config), preferences);
+    }
+
+    #[test]
+    fn missing_view_preferences_use_defaults() {
+        let dir = tempfile::tempdir().unwrap();
+        let config =
+            Config::with_custom_path(App::APP_ID, VIEW_PREFERENCES_VERSION, dir.path().into())
+                .unwrap();
+        assert_eq!(read_view_preferences(&config), ViewPreferences::default());
+    }
+
+    #[rstest]
+    #[case(5.0, 10.0)]
+    #[case(16.0, 16.0)]
+    #[case(50.0, 32.0)]
+    #[case(f32::NAN, 16.0)]
+    fn text_size_is_clamped(#[case] size: f32, #[case] expected: f32) {
+        assert_eq!(clamp_text_size(size), expected);
+    }
+
+    #[rstest]
+    #[case(DualPageMode::Off, "off")]
+    #[case(DualPageMode::Auto, "auto")]
+    #[case(DualPageMode::On, "on")]
+    fn spread_keys_round_trip(#[case] spread: DualPageMode, #[case] key: &str) {
+        assert_eq!(spread_key(spread), key);
+        assert_eq!(spread_from_key(key), Some(spread));
+    }
+
+    #[test]
+    fn view_preferences_apply_to_a_reader() {
+        let blocks = cosmic_markdown::parse("# Title", &mut |_| None).unwrap();
+        let mut reader = Reader::new(blocks);
+        let preferences = ViewPreferences {
+            scrolling: false,
+            spread: DualPageMode::Off,
+            justify_paragraphs: true,
+            font_family: FontFamily::Serif,
+            monospace_font: Some("Fira Mono"),
+            font_size: 22.0,
+        };
+        apply_view_preferences(&mut reader, &preferences);
+        assert!(!reader.scrolling);
+        assert_eq!(reader.spread, DualPageMode::Off);
+        assert!(reader.justify_paragraphs);
+        assert_eq!(reader.family, cosmic::iced::font::Family::Serif);
+        assert_eq!(reader.monospace, Some("Fira Mono"));
+        assert_eq!(reader.font_size, 22.0);
+    }
+
+    #[test]
+    fn loaded_document_uses_view_preferences() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("document.md");
+        let source = "# Title\n\nBody";
+        let blocks = cosmic_markdown::parse(source, &mut |_| None).unwrap();
+        let (mut app, _) = App::init(Core::default(), None);
+        app.preferences = ViewPreferences {
+            scrolling: false,
+            spread: DualPageMode::On,
+            justify_paragraphs: true,
+            font_family: FontFamily::Serif,
+            monospace_font: Some("Fira Mono"),
+            font_size: 24.0,
+        };
+        let _ = app.update(Message::Loaded(
+            app.load_generation,
+            path,
+            None,
+            Ok((blocks, false, source.to_string(), None)),
+        ));
+        let reader = app.reader.as_ref().unwrap();
+        assert!(!reader.scrolling);
+        assert_eq!(reader.spread, DualPageMode::On);
+        assert!(reader.justify_paragraphs);
+        assert_eq!(reader.family, cosmic::iced::font::Family::Serif);
+        assert_eq!(reader.monospace, Some("Fira Mono"));
+        assert_eq!(reader.font_size, 24.0);
     }
 
     #[test]
@@ -1919,6 +2214,7 @@ mod tests {
             let _ = harness.wrapper.update(loaded);
 
             let app = &mut harness.wrapper.app;
+            app.preferences.scrolling = scrolling;
             let reader = app.reader.as_mut().unwrap();
             reader.scrolling = scrolling;
             let position = PageAnchor {

@@ -92,6 +92,18 @@ pub fn installed_fonts() -> Vec<&'static str> {
 /// Label of the monospace font the system provides; selecting it leaves the theme's font alone.
 pub const SYSTEM_MONOSPACE: &str = "Monospace";
 
+/// Restore a code font from its stored label; the system default is `None`.
+///
+/// Iced fonts borrow static family names, so a named family is interned for
+/// the process lifetime.
+pub fn monospace_from_stored(label: &str) -> Option<&'static str> {
+    if label.is_empty() || label == SYSTEM_MONOSPACE {
+        None
+    } else {
+        Some(Box::leak(label.to_owned().into_boxed_str()))
+    }
+}
+
 /// Labels for the text font picker: the generic families, then the installed families.
 pub fn family_labels(installed: &[&'static str]) -> Vec<&'static str> {
     GENERIC_FAMILIES
@@ -149,6 +161,20 @@ impl FontFamily {
             .into_iter()
             .find(|family| family.label() == label)
             .unwrap_or(FontFamily::Named(label))
+    }
+
+    /// Restore a font family from its stored label.
+    ///
+    /// Generic labels map to the generic families. Iced fonts borrow static
+    /// family names, so a named family is interned for the process lifetime.
+    pub fn from_stored(label: &str) -> Self {
+        if label.is_empty() {
+            return Self::default();
+        }
+        GENERIC_FAMILIES
+            .into_iter()
+            .find(|family| family.label() == label)
+            .unwrap_or_else(|| Self::Named(Box::leak(label.to_owned().into_boxed_str())))
     }
 }
 
@@ -209,5 +235,30 @@ mod tests {
             monospace_labels(&["Fira Mono"]),
             vec![SYSTEM_MONOSPACE, "Fira Mono"]
         );
+    }
+
+    #[rstest]
+    #[case("Sans Serif", FontFamily::SansSerif)]
+    #[case("Serif", FontFamily::Serif)]
+    #[case("Monospace", FontFamily::Monospace)]
+    #[case("Fira Sans", FontFamily::Named("Fira Sans"))]
+    fn stored_labels_restore_families(#[case] label: &str, #[case] family: FontFamily) {
+        assert_eq!(FontFamily::from_stored(label), family);
+    }
+
+    #[test]
+    fn empty_stored_family_falls_back_to_default() {
+        assert_eq!(FontFamily::from_stored(""), FontFamily::default());
+    }
+
+    #[rstest]
+    #[case("Monospace", None)]
+    #[case("", None)]
+    #[case("Fira Mono", Some("Fira Mono"))]
+    fn stored_monospace_labels_restore_fonts(
+        #[case] label: &str,
+        #[case] font: Option<&'static str>,
+    ) {
+        assert_eq!(monospace_from_stored(label), font);
     }
 }
