@@ -100,8 +100,11 @@ enum FontPickerAction {
 #[derive(Default)]
 struct FontPickerState {
     options: Vec<&'static str>,
-    query: String,
+    /// The text the input shows: the confirmed font's label while idle, the
+    /// typed text while editing.
     value: String,
+    /// The text the options are filtered by, `None` while not editing.
+    query: Option<String>,
     focused: bool,
 }
 
@@ -366,9 +369,10 @@ fn font_picker<'a>(
     selected: &'static str,
     placeholder: String,
 ) -> Element<'a, Message> {
-    FontPicker::new(&picker.options, placeholder, &picker.value, move |query| {
-        Message::FontPicker(target, FontPickerAction::Query(query))
+    FontPicker::new(&picker.options, placeholder, &picker.value, move |text| {
+        Message::FontPicker(target, FontPickerAction::Query(text))
     })
+    .query(picker.query.as_deref())
     .selected(selected)
     .on_select(move |label| Message::FontPicker(target, FontPickerAction::Select(label)))
     .on_open(Message::FontPicker(target, FontPickerAction::Open))
@@ -570,21 +574,29 @@ impl App {
         let selection = match action {
             FontPickerAction::Open => {
                 picker.focused = true;
-                picker.query.clear();
+                picker.query = None;
                 return Task::none();
             }
             FontPickerAction::Close => {
+                // Discard text typed but not picked: show the confirmed font.
+                let label = match target {
+                    FontTarget::Text => self.font_family.label(),
+                    FontTarget::Monospace => self.monospace_font.unwrap_or(fonts::SYSTEM_MONOSPACE),
+                };
                 picker.focused = false;
-                picker.query.clear();
+                picker.query = None;
+                picker.value = label.to_string();
                 return Task::none();
             }
-            FontPickerAction::Query(query) => {
-                picker.query = query;
+            FontPickerAction::Query(text) => {
+                picker.query = Some(text.clone());
+                picker.value = text;
                 return Task::none();
             }
             FontPickerAction::Select(label) => {
                 picker.focused = false;
-                picker.query.clear();
+                picker.query = None;
+                picker.value = label.to_string();
                 picker
                     .options
                     .iter()
@@ -1418,10 +1430,13 @@ mod tests {
             FontTarget::Text,
             FontPickerAction::Open,
         ));
+        assert!(app.text_font_picker.query.is_none());
         let _ = app.update(Message::FontPicker(
             FontTarget::Text,
             FontPickerAction::Query("Fi".into()),
         ));
+        assert_eq!(app.text_font_picker.value, "Fi");
+        assert_eq!(app.text_font_picker.query.as_deref(), Some("Fi"));
         let _ = app.update(Message::FontPicker(
             FontTarget::Text,
             FontPickerAction::Select("Fira Sans".into()),
@@ -1430,7 +1445,31 @@ mod tests {
         assert!(reader.justify_paragraphs);
         assert_eq!(reader.family, cosmic::iced::font::Family::Name("Fira Sans"));
         assert!(!app.text_font_picker.focused);
-        assert!(app.text_font_picker.query.is_empty());
+        assert!(app.text_font_picker.query.is_none());
+        assert_eq!(app.text_font_picker.value, "Fira Sans");
+    }
+
+    #[test]
+    fn closing_the_picker_restores_the_confirmed_font() {
+        let blocks = cosmic_markdown::parse("# Title", &mut |_| None).unwrap();
+        let (mut app, _) = App::init(Core::default(), None);
+        app.reader = Some(Reader::new(blocks));
+        let _ = app.update(Message::FontOptionsLoaded(vec!["Fira Sans"]));
+        let _ = app.update(Message::FontPicker(
+            FontTarget::Text,
+            FontPickerAction::Open,
+        ));
+        let _ = app.update(Message::FontPicker(
+            FontTarget::Text,
+            FontPickerAction::Query("Fi".into()),
+        ));
+        let _ = app.update(Message::FontPicker(
+            FontTarget::Text,
+            FontPickerAction::Close,
+        ));
+        assert!(app.text_font_picker.query.is_none());
+        assert!(!app.text_font_picker.focused);
+        assert_eq!(app.text_font_picker.value, "Sans Serif");
     }
 
     #[test]
