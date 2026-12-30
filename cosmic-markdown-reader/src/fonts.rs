@@ -3,7 +3,23 @@ use std::sync::LazyLock;
 
 use cosmic::iced::font;
 
-static FONT_CACHE: LazyLock<Vec<String>> = LazyLock::new(load_fonts);
+static FONT_CACHE: LazyLock<Vec<String>> = LazyLock::new(|| usable_families(load_fonts()));
+
+/// Whether a family can be offered as a document font.
+///
+/// Bitmap-only fonts such as `GB18030 Bitmap` have no outline metric tables.
+/// The text shaper panics on them in debug builds and lays out their glyphs
+/// with zero width in release builds, so they are not offered.
+fn is_usable(family: &str) -> bool {
+    !family.contains("Bitmap")
+}
+
+fn usable_families(families: Vec<String>) -> Vec<String> {
+    families
+        .into_iter()
+        .filter(|family| is_usable(family))
+        .collect()
+}
 
 #[cfg(target_os = "linux")]
 fn load_fonts() -> Vec<String> {
@@ -141,6 +157,27 @@ mod tests {
     use rstest::rstest;
 
     use super::*;
+
+    #[rstest]
+    #[case("GB18030 Bitmap", false)]
+    #[case("Fira Sans", true)]
+    fn bitmap_fonts_are_not_offered(#[case] family: &str, #[case] usable: bool) {
+        assert_eq!(is_usable(family), usable);
+    }
+
+    #[test]
+    fn usable_families_drops_bitmap_fonts_and_keeps_order() {
+        let families = vec![
+            "Fira Sans".to_string(),
+            "GB18030 Bitmap".to_string(),
+            "Noto Serif".to_string(),
+        ];
+
+        assert_eq!(
+            usable_families(families),
+            vec!["Fira Sans".to_string(), "Noto Serif".to_string()]
+        );
+    }
 
     #[rstest]
     #[case("Sans Serif", FontFamily::SansSerif)]
