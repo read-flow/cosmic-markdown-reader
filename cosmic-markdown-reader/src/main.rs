@@ -2211,6 +2211,19 @@ mod tests {
                 let mut stream = into_stream(task).expect("expected action");
                 poll_fn(|cx| stream.as_mut().poll_next(cx)).await.unwrap()
             };
+            // On Linux, libcosmic batches window commands with the theme-change
+            // notification. Take the first app message rather than the first task
+            // action, which may be a widget command.
+            let next_app_action = |task| async move {
+                let mut stream = into_stream(task).expect("expected action");
+                loop {
+                    if let RuntimeAction::Output(action) =
+                        poll_fn(|cx| stream.as_mut().poll_next(cx)).await.unwrap()
+                    {
+                        break action;
+                    }
+                }
+            };
             let RuntimeAction::Output(loaded @ Action::App(Message::Loaded(..))) =
                 runtime.block_on(next_action(opening))
             else {
@@ -2251,9 +2264,8 @@ mod tests {
             // behaviour rather than the host desktop theme configuration.
             harness.set_theme(target.clone());
             assert_eq!(cosmic::theme::is_dark(), target_dark);
-            let RuntimeAction::Output(changed @ Action::App(Message::SystemThemeChanged)) =
-                runtime.block_on(next_action(changed))
-            else {
+            let changed = runtime.block_on(next_app_action(changed));
+            let Action::App(Message::SystemThemeChanged) = changed else {
                 panic!("expected an app notification after the COSMIC theme change");
             };
 
