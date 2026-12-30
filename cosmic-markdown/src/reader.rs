@@ -345,6 +345,7 @@ impl Reader {
         if area.0 <= 0.0 || area.1 <= 0.0 {
             return None;
         }
+        // The gutter between the two papers of a spread, not the block spacing.
         let gap = theme::active().cosmic().spacing.space_xxs as f32;
         Some(page_text_size(
             area,
@@ -355,12 +356,12 @@ impl Reader {
     }
     fn layout(&self) -> Option<PaginationLayout> {
         let (w, h) = self.page_size()?;
-        let gap = theme::active().cosmic().spacing.space_xxs as f32;
+        let block_spacing = theme::active().cosmic().spacing.space_s as f32;
         Some(paginate_blocks(
             &self.blocks,
             h,
             w,
-            gap,
+            block_spacing,
             // Pages draw their blocks `w` wide; pagination measures them at
             // the same width so split points match the drawing.
             &self.context(h, w),
@@ -384,7 +385,9 @@ impl Reader {
                 self.scroll_width.set(size.width);
                 self.scroll_height.set(size.height);
                 let context = self.context(size.height.max(1.0), Self::column_width(size.width));
-                let mut column = widget::Column::new().spacing(8).width(Length::Fill);
+                let mut column = widget::Column::new()
+                    .spacing(theme::active().cosmic().spacing.space_s)
+                    .width(Length::Fill);
                 for block in &self.blocks {
                     column = column.push(
                         context
@@ -419,6 +422,7 @@ impl Reader {
             current_page: 0,
             pending_anchor: Some(self.anchor),
             page_margin: 16.0,
+            block_spacing: theme::active().cosmic().spacing.space_s,
             spread: self.spread,
             viewport_size: &self.viewport,
             page_area: &self.page_area,
