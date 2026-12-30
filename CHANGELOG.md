@@ -13,6 +13,7 @@ All notable changes to this repository are documented here. Format follows
 ### Changed
 
 - Tables size their columns to their content, honour the width hints their markup carries, and shrink oversized tables to fit. Reader kit pin moves to `v0.4.0`.
+- Dependencies updated to their latest versions.
 
 ## [0.2.0] - 2026-12-20
 
