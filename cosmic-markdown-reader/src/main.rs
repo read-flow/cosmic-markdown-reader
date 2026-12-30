@@ -1872,6 +1872,12 @@ mod tests {
             .unwrap();
         let mut harness = ThemedApp::new();
         let light = cosmic::Theme::system(Arc::new(cosmic::Theme::light().cosmic().clone()));
+        let dark = cosmic::Theme::system(Arc::new(cosmic::Theme::dark().cosmic().clone()));
+        // libcosmic only announces a theme change when the mode differs from the
+        // current system theme, so flip from whatever the host reports and start
+        // from the palette that change moves away from.
+        let target_dark = !harness.wrapper.app.core().system_is_dark();
+        let start = if target_dark { light.clone() } else { dark };
         let keyword = |reader: &Reader| {
             let ContentBlock::Preformatted { spans, .. } = &reader.blocks()[0] else {
                 panic!("expected the Rust fence");
@@ -1885,7 +1891,7 @@ mod tests {
         };
 
         for scrolling in [true, false] {
-            harness.set_theme(light.clone());
+            harness.set_theme(start.clone());
             let document = dir
                 .path()
                 .canonicalize()
@@ -1928,7 +1934,7 @@ mod tests {
             let scroll_y = app.scroll_y;
 
             let mode = ThemeMode {
-                is_dark: true,
+                is_dark: target_dark,
                 auto_switch: false,
             };
             let changed =
@@ -1938,7 +1944,7 @@ mod tests {
                         vec![],
                         mode,
                     )));
-            assert!(cosmic::theme::is_dark());
+            assert_eq!(cosmic::theme::is_dark(), target_dark);
             let RuntimeAction::Output(changed @ Action::App(Message::SystemThemeChanged)) =
                 runtime.block_on(next_action(changed))
             else {
