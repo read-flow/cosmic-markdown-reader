@@ -2172,7 +2172,12 @@ mod tests {
         // current system theme, so flip from whatever the host reports and start
         // from the palette that change moves away from.
         let target_dark = !harness.wrapper.app.core().system_is_dark();
-        let start = if target_dark { light.clone() } else { dark };
+        let start = if target_dark {
+            light.clone()
+        } else {
+            dark.clone()
+        };
+        let target = if target_dark { dark } else { light };
         let keyword = |reader: &Reader| {
             let ContentBlock::Preformatted { spans, .. } = &reader.blocks()[0] else {
                 panic!("expected the Rust fence");
@@ -2240,6 +2245,11 @@ mod tests {
                         vec![],
                         mode,
                     )));
+            // libcosmic resolves system palettes from cosmic-config, whose
+            // light/dark entries may be absent in a clean environment. Apply the
+            // target palette directly so this test covers the app's reload
+            // behaviour rather than the host desktop theme configuration.
+            harness.set_theme(target.clone());
             assert_eq!(cosmic::theme::is_dark(), target_dark);
             let RuntimeAction::Output(changed @ Action::App(Message::SystemThemeChanged)) =
                 runtime.block_on(next_action(changed))
