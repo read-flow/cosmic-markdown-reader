@@ -1240,8 +1240,8 @@ dependencies = [
 
 [[package]]
 name = "cosmic-reader-layout"
-version = "0.2.1"
-source = "git+https://github.com/read-flow/cosmic-reader-kit?tag=v0.2.1#d62f115bab0671ec2f4dac0a0d379a4e316d1e9d"
+version = "0.3.0"
+source = "git+https://github.com/read-flow/cosmic-reader-kit?tag=v0.3.0#fe01d91a4adf04ad9d485b437d720fd8801b184c"
 dependencies = [
  "base64 0.23.1",
  "cosmic-text",
@@ -1250,14 +1250,14 @@ dependencies = [
  "iced_accessibility",
  "image",
  "libcosmic",
- "quick-xml 0.42.0",
+ "quick-xml 0.43.0",
  "regex",
 ]
 
 [[package]]
 name = "cosmic-reader-widgets"
-version = "0.2.1"
-source = "git+https://github.com/read-flow/cosmic-reader-kit?tag=v0.2.1#d62f115bab0671ec2f4dac0a0d379a4e316d1e9d"
+version = "0.3.0"
+source = "git+https://github.com/read-flow/cosmic-reader-kit?tag=v0.3.0#fe01d91a4adf04ad9d485b437d720fd8801b184c"
 dependencies = [
  "libcosmic",
 ]
@@ -4573,9 +4573,9 @@ dependencies = [
 
 [[package]]
 name = "quick-xml"
-version = "0.42.0"
+version = "0.43.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "41b1177fdf999d2321d3fb46ff47159d9c1fb9ad66a4879f8c50a0b504615e9b"
+checksum = "d2163a4eb88ec81db00536d33b0a98bc395555c95c6df9da1e5e12b9733b40d7"
 dependencies = [
  "memchr",
 ]
