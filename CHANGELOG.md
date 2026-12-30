@@ -5,6 +5,8 @@ All notable changes to this repository are documented here. Format follows
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-30
+
 ### Added
 
 - View settings can justify paragraphs, choose the font used for document text, and choose the monospace font used for code blocks.
@@ -55,7 +57,8 @@ All notable changes to this repository are documented here. Format follows
 
 - `cosmic-markdown` and `cosmic-markdown-reader`, split out of the Read Flow repository.
 
-[Unreleased]: https://github.com/read-flow/cosmic-markdown-reader/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/read-flow/cosmic-markdown-reader/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/read-flow/cosmic-markdown-reader/releases/tag/v0.3.0
 [0.2.0]: https://github.com/read-flow/cosmic-markdown-reader/releases/tag/v0.2.0
 [0.1.2]: https://github.com/read-flow/cosmic-markdown-reader/releases/tag/v0.1.2
 [0.1.1]: https://github.com/read-flow/cosmic-markdown-reader/releases/tag/v0.1.1
