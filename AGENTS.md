@@ -22,7 +22,7 @@ cargo clippy --workspace --all-targets
 
 ## Scope
 
-- **Licence**: MIT. Every dependency must be permissively licensed. Check with `cargo tree -i <crate>` and `cargo deny check licenses` before adding one.
+- **Licence**: MIT. Every dependency must be permissively licensed, except `graphviz-pure` (EPL-2.0), which is linked unmodified through `plantuml-rs`'s `dot-engine` feature — see the exception documented in `deny.toml`. Check with `cargo tree -i <crate>` and `cargo deny check licenses` before adding one.
 - **Docs reflect current state only**: committed docs describe the repository as it is now. No version numbers, dates, "as of", "recently added", or migration narratives in docs. Put that history in commit messages.
 
 ## Style

@@ -1,0 +1,36 @@
+# Dependency policy configuration for `cargo deny`.
+
+[licenses]
+# Permissive-first policy (see AGENTS.md). Exception: `graphviz-pure` and its
+# family are EPL-2.0 — a file-level weak-copyleft license pulled in by
+# `plantuml-rs`'s `dot-engine` feature, the layout backend for PlantUML graph
+# diagrams. We link against it unmodified, so no source-disclosure obligation
+# applies to this repository, which remains MIT.
+#
+# The remaining entries cover what the current tree legitimately ships:
+# OFL-1.1 (fonts bundled with `plantuml-rs`), Unlicense (`apply`, via
+# libcosmic), CDLA-Permissive-2.0 (`webpki-root-certs`, via rustls).
+#
+# Known gap: the pop-os git dependencies (`libcosmic`, `window_clipboard`)
+# ship crates with no license field in their manifests (cosmic-config,
+# cosmic-config-derive, cosmic-theme, dnd, iced_accessibility, mime) and no
+# license file inside the crate directories, so `cargo deny check licenses`
+# reports them as unlicensed. Upstream is MPL-2.0/MIT; the fix belongs in
+# those manifests, not here.
+allow = [
+    "0BSD",
+    "Apache-2.0",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "BSL-1.0",
+    "CC0-1.0",
+    "CDLA-Permissive-2.0",
+    "EPL-2.0",
+    "ISC",
+    "MIT",
+    "MPL-2.0",
+    "OFL-1.1",
+    "Unlicense",
+    "Unicode-3.0",
+    "Zlib",
+]
