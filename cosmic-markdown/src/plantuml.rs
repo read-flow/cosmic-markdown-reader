@@ -13,10 +13,15 @@ pub(crate) fn is_language(language: &str) -> bool {
 ///
 /// Source without a `@start…` line is treated as the body of a single
 /// `@startuml` diagram, as PlantUML does for fenced blocks in documentation.
+///
+/// Graph families (class, object, state, component, C4, usecase) lay out with
+/// the `graphviz-pure` dot engine; sequence and activity diagrams always use
+/// the built-in orthogonal engine.
 pub(crate) fn render(source: &str, palette: &DiagramPalette) -> Result<Vec<String>, String> {
     let source = with_diagram_markers(source);
     let options = plantuml_rs::Options {
         presentation: palette.plantuml_presentation(),
+        layout: plantuml_rs::LayoutBackend::GraphvizDot,
         ..plantuml_rs::Options::default()
     };
     plantuml_rs::render_svg(&source, &options)
@@ -61,6 +66,32 @@ mod tests {
         let svgs = render("Alice -> Bob: hello", &DiagramPalette::default()).unwrap();
         assert_eq!(svgs.len(), 1);
         assert!(svgs[0].contains("<svg"));
+    }
+
+    #[test]
+    fn state_diagrams_render_with_the_dot_engine() {
+        let source = "@startuml\n[*] --> Idle\nIdle --> Busy: work\nBusy --> Idle: done\n@enduml";
+        let svgs = render(source, &DiagramPalette::default()).unwrap();
+        assert_eq!(svgs.len(), 1);
+        assert!(svgs[0].contains("<svg"));
+    }
+
+    #[test]
+    fn class_diagrams_render_with_the_dot_engine() {
+        let source = "@startuml\nclass Reader\nReader --> Renderer: renders\n@enduml";
+        let svgs = render(source, &DiagramPalette::default()).unwrap();
+        assert_eq!(svgs.len(), 1);
+        assert!(svgs[0].contains("<svg"));
+    }
+
+    #[test]
+    fn dot_engine_honours_the_palette_background() {
+        let palette = DiagramPalette {
+            background: cosmic::cosmic_theme::palette::Srgba::new(0.0, 0.0, 0.0, 1.0),
+            ..DiagramPalette::default()
+        };
+        let svgs = render("@startuml\n[*] --> Idle\n@enduml", &palette).unwrap();
+        assert!(svgs[0].contains("#000000"));
     }
 
     #[test]
