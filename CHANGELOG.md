@@ -7,6 +7,7 @@ All notable changes to this repository are documented here. Format follows
 
 ### Changed
 
+- PlantUML diagrams render with an updated `plantuml-rs` revision, fixing state-diagram and C4 layout.
 - Paragraphs, lists, images, code blocks, and quotes are separated by the theme's small spacing instead of a fixed 8 pixels, so the gap follows the desktop density setting. Reader kit pin moves to `v0.5.0`.
 
 ## [0.3.0] - 2026-12-30

@@ -4397,7 +4397,7 @@ checksum = "b4596b6d070b27117e987119b4dac604f3c58cfb0b191112e24771b2faeac1a6"
 [[package]]
 name = "plantuml-rs"
 version = "0.1.0"
-source = "git+https://github.com/peterpaul/plantuml-rs?rev=2532c178c84c40da534ad02797ccfc1eea7789c4#2532c178c84c40da534ad02797ccfc1eea7789c4"
+source = "git+https://github.com/peterpaul/plantuml-rs?rev=711038be3ad7f65d19fb2bf7d075ec0dac70f5ee#711038be3ad7f65d19fb2bf7d075ec0dac70f5ee"
 dependencies = [
  "ttf-parser",
 ]
